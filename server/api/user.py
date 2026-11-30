@@ -3,11 +3,12 @@
 """
 from flask import Blueprint, g, request
 
+from config import Config
 from extensions import db
 from models import User
 from services.auth_service import AuthService
 from utils.decorators import admin_required
-from utils.response import error, page_data, success
+from utils.response import clamp_page, error, escape_like, page_data, success
 
 user_bp = Blueprint("user", __name__)
 
@@ -27,10 +28,15 @@ def list_users():
     size = request.args.get("size", 10, type=int)
     keyword = (request.args.get("keyword") or "").strip()
 
+    page, size = clamp_page(page, size, default_size=10,
+                            max_size=Config.LIST_MAX_PAGE_SIZE)
+
     query = User.query
     if keyword:
-        like = f"%{keyword}%"
-        query = query.filter(db.or_(User.username.like(like), User.nickname.like(like)))
+        # %、_ 转义后再模糊匹配，避免通配符被当作查询语义扩大结果集。
+        like = f"%{escape_like(keyword)}%"
+        query = query.filter(db.or_(User.username.like(like, escape="\\"),
+                                    User.nickname.like(like, escape="\\")))
     pagination = query.order_by(User.id.desc()).paginate(page=page, per_page=size, error_out=False)
     return success(page_data([u.to_dict() for u in pagination.items], pagination.total, page, size))
 
@@ -52,12 +58,15 @@ def create_user():
     role = body.get("role", "user")
     if role not in ("admin", "user"):
         return error("角色不正确")
+    password = body.get("password") or DEFAULT_PASSWORD
+    if Config.is_production() and AuthService.is_default_password(password):
+        return error("生产环境不允许使用默认密码，请指定更强的密码")
     # noinspection PyArgumentList
     user = User(
         username=username,
         nickname=(body.get("nickname") or username).strip(),
         role=role,
-        password=AuthService.md5(body.get("password") or DEFAULT_PASSWORD),
+        password=AuthService.hash_password(password),
         status=1,
     )
     db.session.add(user)
@@ -83,7 +92,10 @@ def update_user(user_id):
     if "nickname" in body:
         user.nickname = (body["nickname"] or "").strip()
     if body.get("role") in ("admin", "user"):
-        user.role = body["role"]
+        # T13：改角色后让该用户所有旧 token 失效。
+        if user.role != body["role"]:
+            user.role = body["role"]
+            user.token_version = (user.token_version or 0) + 1
     if body.get("status") in (0, 1):
         user.status = body["status"]
     db.session.commit()
@@ -97,7 +109,11 @@ def reset_password(user_id):
     user = db.session.get(User, user_id)
     if user is None:
         return error("用户不存在")
-    user.password = AuthService.md5(DEFAULT_PASSWORD)
+    if Config.is_production() and AuthService.is_default_password(DEFAULT_PASSWORD):
+        return error("生产环境不允许重置为默认密码")
+    user.password = AuthService.hash_password(DEFAULT_PASSWORD)
+    # T13：重置密码后让该用户所有旧 token 失效。
+    user.token_version = (user.token_version or 0) + 1
     db.session.commit()
     return success(msg=f"密码已重置为 {DEFAULT_PASSWORD}")
 

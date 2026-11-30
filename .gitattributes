@@ -1,0 +1,23 @@
+# 统一换行符：文本文件以 LF 存入仓库并检出为 LF。
+# 仅新增规则，不对历史文件执行 git add --renormalize，避免整仓重排。
+* text=auto eol=lf
+
+# Windows 原生脚本保持 CRLF，避免 cmd/PowerShell 兼容问题。
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+
+# 二进制文件不做换行转换。
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.pdf binary
+*.docx binary
+*.xlsx binary
+*.zip binary
+*.7z binary
+*.onnx binary
+*.bin binary

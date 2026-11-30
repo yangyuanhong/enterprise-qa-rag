@@ -35,7 +35,10 @@ class RerankService:
             # 延迟导入：未启用 rerank 时不加载 onnxruntime
             from fastembed.rerank.cross_encoder import TextCrossEncoder
             logger.info("加载 rerank 模型：%s", Config.RERANK_MODEL)
-            cls._encoder = TextCrossEncoder(Config.RERANK_MODEL, cache_dir=Config.MODEL_CACHE_DIR)
+            cls._encoder = TextCrossEncoder(
+                Config.RERANK_MODEL, cache_dir=Config.MODEL_CACHE_DIR,
+                local_files_only=Config.RERANK_LOCAL_ONLY,
+            )
         return cls._encoder
 
     @classmethod

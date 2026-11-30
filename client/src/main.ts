@@ -1,25 +1,83 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
-import ElementPlus from 'element-plus'
-import zhCn from 'element-plus/es/locale/lang/zh-cn'
-import * as ElementPlusIconsVue from '@element-plus/icons-vue'
-import 'element-plus/dist/index.css'
+import { ElLoading } from 'element-plus'
+import {
+  ArrowDown,
+  ChatDotRound,
+  ChatLineRound,
+  ChatLineSquare,
+  Collection,
+  DataAnalysis,
+  Delete,
+  Document,
+  Key,
+  Loading,
+  Lock,
+  Microphone,
+  MoreFilled,
+  Plus,
+  Promotion,
+  Search,
+  Service,
+  Setting,
+  SwitchButton,
+  Upload,
+  UploadFilled,
+  User,
+  UserFilled,
+  VideoPause,
+  VideoPlay,
+  WarningFilled,
+} from '@element-plus/icons-vue'
+// 弹窗/提示等按需 API 组件的样式：组件由 unplugin-vue-components 按需注入，
+// 这些命令式 API 不会出现在模板里，需要手动引入样式。
+import 'element-plus/es/components/message/style/css'
+import 'element-plus/es/components/message-box/style/css'
+import 'element-plus/es/components/loading/style/css'
 import './style.css'
 import App from './App.vue'
 import router from './router'
 
 const app = createApp(App)
 
-
-// 全局注册所有图标组件，模板中可直接使用 <User /> 等
-for (const [key, component] of Object.entries(ElementPlusIconsVue)) {
-  app.component(key, component)
+// 只全局注册页面实际用到的图标，供模板里的 <X /> 和字符串 icon 属性使用；
+// 不再全量注册 @element-plus/icons-vue，避免图标全量打进主包。
+const icons = {
+  ArrowDown,
+  ChatDotRound,
+  ChatLineRound,
+  ChatLineSquare,
+  Collection,
+  DataAnalysis,
+  Delete,
+  Document,
+  Key,
+  Loading,
+  Lock,
+  Microphone,
+  MoreFilled,
+  Plus,
+  Promotion,
+  Search,
+  Service,
+  Setting,
+  SwitchButton,
+  Upload,
+  UploadFilled,
+  User,
+  UserFilled,
+  VideoPause,
+  VideoPlay,
+  WarningFilled,
 }
+for (const [name, component] of Object.entries(icons)) {
+  app.component(name, component)
+}
+
+// v-loading 指令：按需注册 loading 模块，避免全量 Element Plus。
+app.use(ElLoading)
 
 const pinia = createPinia()
 app.use(pinia)
 app.use(router)
-app.use(ElementPlus, {
-  locale: zhCn
-})
 app.mount('#app')

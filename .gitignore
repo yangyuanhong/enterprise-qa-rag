@@ -11,3 +11,7 @@ Thumbs.db
 
 # ---------- 本地覆盖 ----------
 *.local
+/runtime/hermes/
+/runtime/hermes-temp/
+/installers/windows-x64/*
+!/installers/windows-x64/README.md

@@ -3,11 +3,11 @@
 import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox, type UploadRawFile } from 'element-plus'
-import { documentApi, knowledgeApi } from '@/api'
-import type { DocumentItem, KnowledgeBase } from '@/api/types'
+import { documentApi, indexTaskApi, knowledgeApi } from '@/api'
+import type { DocumentItem, IndexTaskItem, KnowledgeBase } from '@/api/types'
 
 const route = useRoute()
-const UPDATE_TYPE = ['txt', 'md', 'pdf', 'docx', "csv"]
+const UPDATE_TYPE = ['txt', 'md', 'pdf', 'docx', 'csv', 'png', 'jpg', 'jpeg']
 const ACCEPT = UPDATE_TYPE.map(item=>("."+item)).join(",")
 
 
@@ -18,8 +18,14 @@ const STATUS_MAP: Record<number, { text: string; type: 'info' | 'success' | 'dan
   2: { text: '失败', type: 'danger' },
   3: { text: '处理中', type: 'warning' },
 }
-/** 排队中、处理中的文档还在后台处理，列表需要轮询刷新 */
-const UNFINISHED = [0, 3]
+/** T05 持久任务状态展示；任务状态是是否轮询/禁用的唯一依据 */
+const TASK_STATUS_MAP: Record<string, { text: string; type: 'info' | 'success' | 'danger' | 'warning' }> = {
+  queued: { text: '排队中', type: 'info' },
+  running: { text: '执行中', type: 'warning' },
+  succeeded: { text: '成功', type: 'success' },
+  failed: { text: '失败', type: 'danger' },
+}
+const TASK_UNFINISHED = ['queued', 'running']
 const POLL_INTERVAL = 3000
 
 const kbList = ref<KnowledgeBase[]>([])
@@ -49,14 +55,20 @@ async function loadList(silent = false) {
     total.value = data.total
   } finally {
     loading.value = false
-    // 请求失败时也继续轮询，网络恢复后进度能自动更新
-    if (list.value.some((d) => UNFINISHED.includes(d.status))) {
+    // 请求失败时也继续轮询，网络恢复后进度能自动更新。
+    // 以持久任务为准：init.sql 里 pending 但没有任务的示例文档不应无限轮询。
+    if (list.value.some((d) => d.task && TASK_UNFINISHED.includes(d.task.status))) {
       pollTimer = setTimeout(() => loadList(true), POLL_INTERVAL)
     }
   }
 }
 
 onBeforeUnmount(() => clearTimeout(pollTimer))
+
+/** 只有存在未完成的持久任务时才禁止重建/删除；无任务的 pending 旧数据可手工重建 */
+function isBusy(row: DocumentItem) {
+  return Boolean(row.task && TASK_UNFINISHED.includes(row.task.status))
+}
 
 /** 搜索时回到第一页 */
 function handleSearch() {
@@ -147,6 +159,39 @@ async function removeDoc(row: DocumentItem) {
   loadList()
 }
 
+// ---------- 任务详情 / 人工重试（T05） ----------
+const taskDialogVisible = ref(false)
+const taskLoading = ref(false)
+const taskDoc = ref<DocumentItem>()
+const taskList = ref<IndexTaskItem[]>([])
+
+/** 打开任务记录弹窗，展示代次、尝试次数、租约和失败原因 */
+async function openTaskDialog(row: DocumentItem) {
+  taskDoc.value = row
+  taskDialogVisible.value = true
+  await loadTaskHistory()
+}
+
+/** 查询当前文档的任务历史；失败任务可在这里手工重试 */
+async function loadTaskHistory() {
+  if (!taskDoc.value) return
+  taskLoading.value = true
+  try {
+    const data = await indexTaskApi.list({ page: 1, size: 20, doc_id: taskDoc.value.id })
+    taskList.value = data.list
+  } finally {
+    taskLoading.value = false
+  }
+}
+
+/** 人工重试任务：后端创建新任务，旧任务记录保留 */
+async function retryTask(task: IndexTaskItem) {
+  const res = await indexTaskApi.retry(task.id)
+  ElMessage.success(res.msg)
+  taskDialogVisible.value = false
+  loadList()
+}
+
 onMounted(async () => {
   kbList.value = await knowledgeApi.list()
   loadList()
@@ -185,30 +230,50 @@ onMounted(async () => {
         <template #default="{ row }">{{ formatSize(row.file_size) }}</template>
       </el-table-column>
       <el-table-column prop="chunk_count" label="片段数" width="80" />
-      <el-table-column label="状态" width="260">
+      <el-table-column label="任务" width="210">
+        <template #default="{ row }">
+          <!-- T05：同一文档最多一个未完成任务，这里显示最近任务的代次和尝试次数 -->
+          <div v-if="row.task" class="task-cell">
+            <el-tag size="small" :type="TASK_STATUS_MAP[row.task.status]?.type">
+              {{ TASK_STATUS_MAP[row.task.status]?.text ?? row.task.status }}
+            </el-tag>
+            <span class="task-meta" :title="row.task.error_msg">
+              #{{ row.task.id }} · 尝试 {{ row.task.attempts }}/{{ row.task.max_attempts }}
+              · 代次 {{ row.task.generation }}
+            </span>
+          </div>
+          <span v-else class="task-meta">无任务</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="状态" width="240">
         <template #default="{ row }">
           <!-- 标签和进度放在同一行，进度过长时省略显示，鼠标悬停看全文 -->
           <div class="status-cell">
             <el-tooltip :disabled="!row.error_msg" :content="row.error_msg">
               <el-tag :type="STATUS_MAP[row.status]?.type" class="status-tag">
-                <el-icon v-if="UNFINISHED.includes(row.status)" class="is-loading"><Loading /></el-icon>
+                <el-icon v-if="isBusy(row)" class="is-loading"><Loading /></el-icon>
                 {{ STATUS_MAP[row.status]?.text }}
               </el-tag>
             </el-tooltip>
-            <span v-if="row.status === 3 && row.progress" class="progress-text" :title="row.progress">
-              {{ row.progress }}
+            <span
+              v-if="(row.status === 3 || row.task?.status === 'running') && (row.progress || row.task?.progress)"
+              class="progress-text"
+              :title="row.task?.progress || row.progress"
+            >
+              {{ row.task?.progress || row.progress }}
             </span>
           </div>
         </template>
       </el-table-column>
       <el-table-column prop="created_at" label="上传时间" width="170" />
-      <el-table-column label="操作" width="150" fixed="right">
+      <el-table-column label="操作" width="220" fixed="right">
         <template #default="{ row }">
           <!-- 处理中不能重建或删除：后台任务会和这些操作冲突 -->
-          <el-button link type="primary" :disabled="UNFINISHED.includes(row.status)" @click="reindex(row)">
+          <el-button link type="primary" @click="openTaskDialog(row)">任务</el-button>
+          <el-button link type="primary" :disabled="isBusy(row)" @click="reindex(row)">
             重建索引
           </el-button>
-          <el-button link type="danger" :disabled="UNFINISHED.includes(row.status)" @click="removeDoc(row)">
+          <el-button link type="danger" :disabled="isBusy(row)" @click="removeDoc(row)">
             删除
           </el-button>
         </template>
@@ -252,6 +317,61 @@ onMounted(async () => {
         </el-button>
       </template>
     </el-dialog>
+
+    <!-- T05 任务记录：查看代次/尝试次数/租约/失败原因，并可人工重试 -->
+    <el-dialog
+      v-model="taskDialogVisible"
+      :title="`任务记录 · ${taskDoc?.file_name ?? ''}`"
+      width="820px"
+    >
+      <el-table v-loading="taskLoading" :data="taskList" size="small">
+        <el-table-column prop="id" label="任务" width="70" />
+        <el-table-column label="状态" width="90">
+          <template #default="{ row }">
+            <el-tag size="small" :type="TASK_STATUS_MAP[row.status]?.type">
+              {{ TASK_STATUS_MAP[row.status]?.text ?? row.status }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="尝试" width="80">
+          <template #default="{ row }">{{ row.attempts }}/{{ row.max_attempts }}</template>
+        </el-table-column>
+        <el-table-column prop="generation" label="代次" width="70" />
+        <el-table-column label="进度 / 错误" min-width="230">
+          <template #default="{ row }">
+            <div>{{ row.progress || '-' }}</div>
+            <div v-if="row.error_msg" class="task-error">{{ row.error_msg }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="租约 / 心跳" width="190">
+          <template #default="{ row }">
+            <div>到期 {{ row.lease_expires_at || '-' }}</div>
+            <div>心跳 {{ row.heartbeat_at || '-' }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="时间" width="190">
+          <template #default="{ row }">
+            <div>入队 {{ row.queued_at || '-' }}</div>
+            <div>结束 {{ row.finished_at || '-' }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="80">
+          <template #default="{ row }">
+            <el-button
+              v-if="row.status === 'failed'"
+              link
+              type="primary"
+              @click="retryTask(row)"
+            >
+              重试
+            </el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <template #footer>
+        <el-button @click="taskDialogVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -290,5 +410,25 @@ onMounted(async () => {
   text-overflow: ellipsis;
   font-size: 12px;
   color: #909399;
+}
+
+.task-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.task-meta {
+  font-size: 12px;
+  color: #909399;
+}
+
+.task-error {
+  margin-top: 2px;
+  font-size: 12px;
+  color: #f56c6c;
+  word-break: break-all;
 }
 </style>

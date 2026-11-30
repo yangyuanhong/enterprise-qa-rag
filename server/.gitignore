@@ -2,6 +2,14 @@
 __pycache__/
 *.pyc
 .env
+model-provider.enc
+.model-provider-*
+.env.model-setup.bak
+.model-setup-*.tmp
 uploads/
 chroma_db/
 models_cache/
+logs/
+# 集成凭据/同机收件目录不应进入版本库
+integration_credentials*.json
+integration_inbox/

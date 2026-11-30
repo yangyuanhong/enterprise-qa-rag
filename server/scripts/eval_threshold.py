@@ -20,7 +20,10 @@ import sys
 SERVER_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, SERVER_DIR)
 
+from flask import Flask  # noqa: E402
+
 from config import Config  # noqa: E402
+from extensions import db  # noqa: E402
 from services.rerank_service import RerankService  # noqa: E402
 from services.vector_store import VectorStore  # noqa: E402
 
@@ -88,16 +91,22 @@ def main() -> None:
     args = parser.parse_args()
     threshold = Config.RERANK_THRESHOLD if args.rerank else Config.SCORE_THRESHOLD
 
+    # T04b 后检索需要读取 MySQL 的有效版本映射；没有应用上下文会无法过滤。
+    app = Flask(__name__)
+    app.config.from_object(Config)
+    db.init_app(app)
+
     groups = {}
-    for name, questions in [("相关问题", RELEVANT), ("无关问题", IRRELEVANT + NOT_INDEXED)]:
-        print(f"\n===== {name} =====")
-        scores = []
-        for q in questions:
-            score, snippet = top_score(q, args.kb_id, args.rerank)
-            scores.append(score)
-            mark = "通过" if score >= threshold else "过滤"
-            print(f"  {score:.3f} [{mark}] {q}  →  {snippet}")
-        groups[name] = scores
+    with app.app_context():
+        for name, questions in [("相关问题", RELEVANT), ("无关问题", IRRELEVANT + NOT_INDEXED)]:
+            print(f"\n===== {name} =====")
+            scores = []
+            for q in questions:
+                score, snippet = top_score(q, args.kb_id, args.rerank)
+                scores.append(score)
+                mark = "通过" if score >= threshold else "过滤"
+                print(f"  {score:.3f} [{mark}] {q}  →  {snippet}")
+            groups[name] = scores
 
     low_relevant, high_irrelevant = min(groups["相关问题"]), max(groups["无关问题"])
     name = "RERANK_THRESHOLD" if args.rerank else "SCORE_THRESHOLD"

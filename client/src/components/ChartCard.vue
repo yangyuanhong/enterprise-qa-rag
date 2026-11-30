@@ -1,18 +1,34 @@
 <!-- ECharts 图表卡片：传入 title 和 option 即可渲染，窗口缩放时自动调整大小 -->
 <script lang="ts" setup name="ChartCard">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import * as echarts from 'echarts'
+import * as echarts from 'echarts/core'
+import { BarChart, LineChart, PieChart } from 'echarts/charts'
+import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components'
+import { CanvasRenderer } from 'echarts/renderers'
+import type { EChartsOption } from 'echarts'
+
+// 只注册本项目用到的图表与组件，避免 echarts 全量打包。
+echarts.use([
+  LineChart,
+  PieChart,
+  BarChart,
+  GridComponent,
+  TooltipComponent,
+  LegendComponent,
+  CanvasRenderer,
+])
+
 const props = defineProps<{
   /** 卡片标题 */
   title: string
   /** ECharts 配置项 */
-  option: echarts.EChartsOption
+  option: EChartsOption
   /** 图表高度 */
   height?: string
 }>()
 
 const chartRef = ref<HTMLDivElement>()
-let chart: echarts.ECharts | null = null
+let chart: ReturnType<typeof echarts.init> | null = null
 let observer: ResizeObserver | null = null
 
 onMounted(() => {

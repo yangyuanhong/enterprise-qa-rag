@@ -12,6 +12,9 @@ dist
 dist-ssr
 *.local
 
+# unplugin-vue-components 生成的组件类型声明
+components.d.ts
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

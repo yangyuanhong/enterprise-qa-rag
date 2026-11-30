@@ -2,8 +2,8 @@
 -- 企业内部知识库问答系统 数据库初始化脚本
 -- 数据库：db_enterprise_qa    MySQL 版本：26.7
 -- 执行方式：mysql -uroot -p < init.sql
--- 说明：所有测试账号密码均为 123456，存储的是 MD5 值
---       e10adc3949ba59abbe56e057f20f883e
+-- 说明：所有测试账号密码均为 123456，种子数据仍存旧 MD5 值
+--       e10adc3949ba59abbe56e057f20f883e（登录时由服务透明迁移为 PBKDF2）
 -- =============================================================
 
 CREATE DATABASE IF NOT EXISTS db_enterprise_qa
@@ -15,6 +15,10 @@ USE db_enterprise_qa;
 -- 按依赖关系倒序删除，方便重复执行
 DROP TABLE IF EXISTS t_chat_message;
 DROP TABLE IF EXISTS t_chat_session;
+DROP TABLE IF EXISTS t_integration_import;
+DROP TABLE IF EXISTS t_integration_upload;
+DROP TABLE IF EXISTS t_index_task;
+DROP TABLE IF EXISTS t_document_version;
 DROP TABLE IF EXISTS t_document;
 DROP TABLE IF EXISTS t_knowledge_base;
 DROP TABLE IF EXISTS t_user;
@@ -25,10 +29,11 @@ DROP TABLE IF EXISTS t_user;
 CREATE TABLE t_user (
     id          INT          NOT NULL AUTO_INCREMENT COMMENT '主键',
     username    VARCHAR(50)  NOT NULL COMMENT '登录账号',
-    password    CHAR(32)     NOT NULL COMMENT '密码（MD5 加密，32 位小写）',
+    password    VARCHAR(255) NOT NULL COMMENT '密码哈希（PBKDF2 或旧 32 位 MD5，登录时透明迁移）',
     nickname    VARCHAR(50)  NOT NULL DEFAULT '' COMMENT '昵称',
     role        VARCHAR(20)  NOT NULL DEFAULT 'user' COMMENT '角色：admin 管理员，user 普通用户',
     status      TINYINT      NOT NULL DEFAULT 1 COMMENT '状态：1 启用，0 禁用',
+    token_version INT        NOT NULL DEFAULT 0 COMMENT 'JWT 令牌版本：改密/重置/改角色时 +1，用于主动吊销旧 token',
     created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     updated_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     PRIMARY KEY (id),
@@ -43,6 +48,7 @@ CREATE TABLE t_knowledge_base (
     name        VARCHAR(100) NOT NULL COMMENT '知识库名称',
     description VARCHAR(500) NOT NULL DEFAULT '' COMMENT '描述',
     created_by  INT          NULL COMMENT '创建人ID',
+    allow_online TINYINT     NOT NULL DEFAULT 1 COMMENT '是否允许线上模型处理：1 允许，0 禁止',
     created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     PRIMARY KEY (id),
     UNIQUE KEY uk_name (name)
@@ -63,11 +69,112 @@ CREATE TABLE t_document (
     progress    VARCHAR(100) NOT NULL DEFAULT '' COMMENT '处理进度，如“识别图片 3/5”',
     error_msg   VARCHAR(500) NOT NULL DEFAULT '' COMMENT '失败原因',
     uploaded_by INT          NULL COMMENT '上传人ID',
+    active_version_id INT    NULL COMMENT '当前有效索引版本ID',
+    index_generation  INT    NOT NULL DEFAULT 0 COMMENT '每次成功切换 active 版本递增1',
+    content_sha256   CHAR(64) NOT NULL DEFAULT '' COMMENT '内容 SHA-256（同一知识库内字节级去重；旧数据留空）',
+    ocr_text         TEXT     NULL COMMENT '图片 OCR 原文（仅图片文档成功索引时写入；旧数据为 NULL）',
     created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '上传时间',
     PRIMARY KEY (id),
     KEY idx_kb_id (kb_id),
+    KEY idx_active_version (active_version_id),
+    KEY idx_document_kb_hash (kb_id, content_sha256),
     CONSTRAINT fk_doc_kb FOREIGN KEY (kb_id) REFERENCES t_knowledge_base (id) ON DELETE CASCADE
 ) ENGINE = InnoDB COMMENT = '文档表';
+
+-- -------------------------------------------------------------
+-- 索引版本表：同一文档可有多个版本，active_version_id 指向当前有效版本
+-- -------------------------------------------------------------
+CREATE TABLE t_document_version (
+    id                   INT          NOT NULL AUTO_INCREMENT COMMENT '主键',
+    doc_id               INT          NOT NULL COMMENT '所属文档ID',
+    version_no           INT          NOT NULL COMMENT '文档内递增版本号，从1开始',
+    status               VARCHAR(16)  NOT NULL DEFAULT 'writing'
+        COMMENT 'writing 写入中 / ready 完整可用 / failed 失败 / retired 已切换待清理',
+    chunk_count          INT          NOT NULL DEFAULT 0 COMMENT '已校验写入 Chroma 的片段数',
+    expected_chunk_count INT          NOT NULL DEFAULT 0 COMMENT '本版本应写入的片段数',
+    error_msg            VARCHAR(500) NOT NULL DEFAULT '' COMMENT '失败原因',
+    created_at           DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    updated_at           DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_doc_version (doc_id, version_no),
+    KEY idx_version_doc_status (doc_id, status),
+    CONSTRAINT fk_doc_version_doc FOREIGN KEY (doc_id)
+        REFERENCES t_document (id) ON DELETE CASCADE
+) ENGINE = InnoDB COMMENT = '文档索引版本表';
+
+-- -------------------------------------------------------------
+-- 持久化索引任务表（T05）：单执行器领取，同一文档最多一个未完成任务
+-- active_slot 未完成写 1，结束写 NULL；唯一键在数据库层保证同文档排他
+-- -------------------------------------------------------------
+CREATE TABLE t_index_task (
+    id                INT          NOT NULL AUTO_INCREMENT COMMENT '主键',
+    doc_id            INT          NOT NULL COMMENT '文档ID',
+    kb_id             INT          NOT NULL COMMENT '知识库ID（冗余，便于展示）',
+    status            VARCHAR(16)  NOT NULL DEFAULT 'queued'
+        COMMENT 'queued 排队 / running 执行中 / succeeded 成功 / failed 失败',
+    active_slot       TINYINT      NULL COMMENT '活动任务槽：1=未完成，NULL=已结束',
+    attempts          INT          NOT NULL DEFAULT 0 COMMENT '已领取执行次数',
+    max_attempts      INT          NOT NULL DEFAULT 3 COMMENT '自动尝试上限',
+    generation        INT          NOT NULL DEFAULT 0 COMMENT '执行代次，每次领取/接管递增',
+    worker_id         VARCHAR(64)  NOT NULL DEFAULT '' COMMENT '当前执行器标识',
+    progress          VARCHAR(100) NOT NULL DEFAULT '' COMMENT '当前处理阶段',
+    error_msg         VARCHAR(500) NOT NULL DEFAULT '' COMMENT '最近失败原因',
+    queued_at         DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '入队时间',
+    started_at        DATETIME     NULL COMMENT '首次开始时间',
+    finished_at       DATETIME     NULL COMMENT '结束时间',
+    lease_expires_at  DATETIME     NULL COMMENT '租约到期时间',
+    heartbeat_at      DATETIME     NULL COMMENT '最近心跳时间',
+    created_at        DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    updated_at        DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_doc_active_task (doc_id, active_slot),
+    KEY idx_task_status_lease (status, lease_expires_at),
+    KEY idx_task_doc_id (doc_id, id),
+    CONSTRAINT ck_task_active_slot CHECK (active_slot IS NULL OR active_slot = 1),
+    CONSTRAINT fk_task_doc FOREIGN KEY (doc_id)
+        REFERENCES t_document (id) ON DELETE CASCADE
+) ENGINE = InnoDB COMMENT = '文档索引持久化任务';
+
+-- -------------------------------------------------------------
+-- 集成受控上传暂存表（T09/T11）：只保存 upload_id 和相对路径
+-- -------------------------------------------------------------
+CREATE TABLE t_integration_upload (
+    id              CHAR(32)     NOT NULL COMMENT 'upload_id（UUID hex）',
+    client_name     VARCHAR(64)  NOT NULL COMMENT '集成凭据名称',
+    user_id         INT          NOT NULL COMMENT '绑定的用户ID',
+    file_name       VARCHAR(255) NOT NULL COMMENT '原始文件名',
+    file_path       VARCHAR(500) NOT NULL COMMENT '暂存路径（相对 server 目录）',
+    file_type       VARCHAR(20)  NOT NULL COMMENT '扩展名',
+    file_size       INT          NOT NULL DEFAULT 0 COMMENT '文件大小（字节）',
+    content_sha256  CHAR(64)     NOT NULL DEFAULT '' COMMENT '内容 SHA-256，仅作提示',
+    consumed_doc_id INT          NULL COMMENT '已导入生成的文档ID；NULL 表示未消费',
+    created_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    PRIMARY KEY (id),
+    KEY idx_integration_upload_client (client_name, created_at)
+) ENGINE = InnoDB COMMENT = '集成受控上传暂存';
+
+-- -------------------------------------------------------------
+-- 集成导入幂等表（T09/T11）：稳定来源消息ID只入库一次
+-- 文件哈希只用于提示相同内容，不能单独作为去重依据
+-- -------------------------------------------------------------
+CREATE TABLE t_integration_import (
+    id                INT          NOT NULL AUTO_INCREMENT COMMENT '主键',
+    client_name       VARCHAR(64)  NOT NULL COMMENT '集成凭据名称',
+    idempotency_key   VARCHAR(200) NULL COMMENT '稳定幂等键；NULL 表示未提供',
+    source            VARCHAR(32)  NOT NULL DEFAULT '' COMMENT '来源标识，如 hermes',
+    source_message_id VARCHAR(128) NOT NULL DEFAULT '' COMMENT '来源消息ID',
+    upload_id         VARCHAR(32)  NOT NULL DEFAULT '' COMMENT '受控上传ID；inbox 导入为空',
+    doc_id            INT          NULL COMMENT '生成的文档ID',
+    task_id           INT          NULL COMMENT '生成的索引任务ID',
+    file_hash         CHAR(64)     NOT NULL DEFAULT '' COMMENT '内容 SHA-256，仅作提示',
+    created_at        DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_integration_client_idem (client_name, idempotency_key),
+    KEY idx_integration_file_hash (file_hash),
+    KEY idx_integration_doc_id (doc_id)
+) ENGINE = InnoDB COMMENT = '集成导入幂等记录';
 
 -- -------------------------------------------------------------
 -- 会话表：用户的一次对话
@@ -92,6 +199,12 @@ CREATE TABLE t_chat_message (
     role        VARCHAR(20)  NOT NULL COMMENT '角色：user 用户提问，assistant 助手回答',
     content     TEXT         NOT NULL COMMENT '消息内容',
     sources     JSON         NULL COMMENT '回答引用的知识片段（JSON 数组）',
+    status      VARCHAR(16)  NOT NULL DEFAULT 'completed'
+        COMMENT '状态：generating 生成中 / completed 完成 / failed 失败 / cancelled 取消',
+    error_msg   VARCHAR(500) NOT NULL DEFAULT '' COMMENT '失败或中断原因，仅 failed / cancelled 使用',
+    audio_path  VARCHAR(500) NULL COMMENT '语音文件相对 VOICE_DIR 的路径；NULL 表示非语音消息',
+    audio_mime  VARCHAR(64)  NOT NULL DEFAULT '' COMMENT '语音 MIME 类型，如 audio/wav、audio/mpeg',
+    audio_duration_ms INT     NOT NULL DEFAULT 0 COMMENT '语音时长（毫秒），0 表示未知',
     created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     PRIMARY KEY (id),
     KEY idx_session_id (session_id),

@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  backend:
+    name: 后端离线测试
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - name: 安装 uv 与 Python
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: 安装依赖
+        run: uv sync
+      - name: 后端离线测试
+        run: uv run python -m unittest discover -s tests -p "test_*.py"
+
+  frontend:
+    name: 前端测试与构建
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - name: 安装依赖
+        run: npm ci
+      - name: 引用展示规则测试
+        run: npm run test:citations
+      - name: Markdown 清洗测试
+        run: npm run test:markdown
+      - name: 前端构建
+        run: npm run build

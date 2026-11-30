@@ -2,7 +2,15 @@
  * 后端接口定义，按模块分组
  */
 import { request, requestRaw, type PageData } from './request'
-import type { ChatMessage, ChatSession, DocumentItem, KnowledgeBase, User } from './types'
+import type {
+  ChatMessage,
+  ChatSession,
+  DocumentItem,
+  IndexTaskItem,
+  KnowledgeBase,
+  SearchResponse,
+  User,
+} from './types'
 
 /** 分页查询参数 */
 export interface PageQuery {
@@ -53,12 +61,39 @@ export const documentApi = {
   remove: (id: number) => requestRaw({ url: `/documents/${id}`, method: 'delete' }),
 }
 
+/** 持久化索引任务接口（T05） */
+export const indexTaskApi = {
+  /** 分页查询任务，可按文档筛选；文档页用它展示尝试次数和错误原因 */
+  list: (params: { page: number; size: number; doc_id?: number; status?: string }) =>
+    request<PageData<IndexTaskItem>>({ url: '/index-tasks', params }),
+  /** 查询单个任务 */
+  detail: (id: number) => request<IndexTaskItem>({ url: `/index-tasks/${id}` }),
+  /** 人工重试失败/已完成任务，后端会创建新任务 */
+  retry: (id: number) => requestRaw<IndexTaskItem>({ url: `/index-tasks/${id}/retry`, method: 'post' }),
+}
+
 /** 会话接口（流式提问见 utils/sse.ts） */
 export const chatApi = {
-  sessions: () => request<ChatSession[]>({ url: '/chat/sessions' }),
+  sessions: (params?: { page?: number; size?: number }) =>
+    request<PageData<ChatSession>>({ url: '/chat/sessions', params }),
   createSession: () => request<ChatSession>({ url: '/chat/sessions', method: 'post' }),
   removeSession: (id: number) => requestRaw({ url: `/chat/sessions/${id}`, method: 'delete' }),
-  messages: (id: number) => request<ChatMessage[]>({ url: `/chat/sessions/${id}/messages` }),
+  messages: (id: number, params?: { page?: number; size?: number }) =>
+    request<PageData<ChatMessage>>({ url: `/chat/sessions/${id}/messages`, params }),
+  /** 停止当前会话的生成（T07c）；与前端 abort 配合，保证取消状态持久化 */
+  cancelGeneration: (id: number) => requestRaw({ url: `/chat/sessions/${id}/cancel`, method: 'post' }),
+}
+
+/** 语音消息接口（T21）；上传与流式提问见 utils/sse.ts，播放见 utils/audio.ts */
+export const voiceApi = {
+  /** 语音文件相对地址（后端按消息所有权校验；播放时用登录态拉取 blob） */
+  audioUrl: (messageId: number) => `/voice/audio/${messageId}`,
+}
+
+/** 统一检索接口（T06）：登录用户查看真实检索原文 */
+export const searchApi = {
+  search: (data: { query: string; kb_id?: number | null; doc_ids?: number[]; limit?: number }) =>
+    request<SearchResponse>({ url: '/search', method: 'post', data }),
 }
 
 /** 统计接口 */

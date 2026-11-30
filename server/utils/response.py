@@ -39,3 +39,39 @@ def page_data(items, total, page, size):
     :return: dict
     """
     return {"list": items, "total": total, "page": page, "size": size}
+
+
+def clamp_page(page, size, default_size=10, max_size=100):
+    """
+    收敛分页参数到合法区间：page 至少为 1；size 限制在 1..max_size。
+
+    非法输入（缺省、非整数、布尔）回退到安全默认值，避免超大数据量查询。
+    """
+    if isinstance(page, bool) or not isinstance(page, int) or page < 1:
+        page = 1
+    if isinstance(size, bool) or not isinstance(size, int) or size < 1:
+        size = default_size
+    if size > max_size:
+        size = max_size
+    return page, size
+
+
+def escape_like(value: str) -> str:
+    """转义 SQL LIKE 通配符（%、_、\\），配合 ``like(..., escape='\\\\')`` 使用。
+
+    避免用户输入里的 %、_ 被当作模糊匹配通配符，造成意外的宽泛匹配或性能问题。
+    """
+    return (value or "").replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def integration_error(msg: str, error_code: str, http_status: int = 400,
+                      extra: dict | None = None):
+    """内部集成接口的错误响应。
+
+    与 Web 的 ``code=0/1`` 风格保持兼容（HTTP 状态仍可被 MCP 客户端读取），
+    同时提供稳定的字符串 ``error_code``，避免工具调用方解析中文提示。
+    """
+    data = {"error_code": error_code}
+    if extra:
+        data.update(extra)
+    return jsonify({"code": http_status, "msg": msg, "data": data}), http_status

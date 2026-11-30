@@ -29,6 +29,12 @@ def _load_current_user():
     user = db.session.get(User, payload.get("uid"))
     if user is None or user.status != 1:
         return None, error("账号不存在或已被禁用", code=401, http_status=401)
+
+    # T13：JWT 主动失效。旧 token（无 ver 字段）按版本 0 处理，改密/重置/改角色后
+    # 库中 token_version 递增，与 token 内 ver 不一致即视为已吊销。
+    token_version = payload.get("ver") or 0
+    if token_version != (user.token_version or 0):
+        return None, error("登录已失效，请重新登录", code=401, http_status=401)
     return user, None
 
 

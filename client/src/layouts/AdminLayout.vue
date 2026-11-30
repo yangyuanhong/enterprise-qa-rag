@@ -12,6 +12,7 @@ const menus = [
   { path: "/admin/users", title: "用户管理", icon: "User" },
   { path: "/admin/knowledge", title: "知识库管理", icon: "Collection" },
   { path: "/admin/documents", title: "文档管理", icon: "Document" },
+  { path: "/admin/model-settings", title: "模型服务", icon: "Setting" },
 ];
 
 /** 当前页面标题，显示在顶栏 */

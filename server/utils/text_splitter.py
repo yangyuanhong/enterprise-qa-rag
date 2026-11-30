@@ -1,10 +1,83 @@
 import logging
 import re
+from dataclasses import dataclass
 
 from langchain_core.documents import Document as LCDocument
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 logger = logging.getLogger(__name__)
+
+# 与 config.py 的默认值保持一致；单独调用切分函数时也使用这套默认值。
+DEFAULT_CHUNK_SIZE = 500
+DEFAULT_CHUNK_OVERLAP = 50
+DEFAULT_TABLE_CHUNK_SIZE = 500
+DEFAULT_TABLE_CHUNK_OVERLAP = 0
+DEFAULT_TABLE_SMALL_ROWS = 5
+
+
+def _check_int(name: str, value, minimum: int) -> None:
+    """切分参数必须是真正的整数；bool 是 int 的子类，这里显式排除。"""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"切分配置非法：{name} 必须是整数，当前为 {value!r}")
+    if value < minimum:
+        raise ValueError(f"切分配置非法：{name} 不能小于 {minimum}，当前为 {value}")
+
+
+@dataclass(frozen=True)
+class SplitConfig:
+    """
+    正文和表格的切分规则。
+
+    正文：按 chunk_size 递归切分，chunk_overlap 为相邻片段重叠的字符数。
+    表格：不超过 small_table_rows 行的小表整表作为一个片段（不再按长度拆）；
+          大表按行打包，除单个超长行外，每块表体不超过 table_chunk_size 个字符，
+          相邻块重复上一块末尾、累计不超过 table_chunk_overlap 个字符的行。
+    默认值保持 T01 基线行为：正文 500/50，表格 500/0，小表 5 行。
+    """
+
+    chunk_size: int = DEFAULT_CHUNK_SIZE
+    chunk_overlap: int = DEFAULT_CHUNK_OVERLAP
+    table_chunk_size: int = DEFAULT_TABLE_CHUNK_SIZE
+    table_chunk_overlap: int = DEFAULT_TABLE_CHUNK_OVERLAP
+    small_table_rows: int = DEFAULT_TABLE_SMALL_ROWS
+
+    def __post_init__(self) -> None:
+        _check_int("CHUNK_SIZE", self.chunk_size, 1)
+        _check_int("CHUNK_OVERLAP", self.chunk_overlap, 0)
+        if self.chunk_overlap >= self.chunk_size:
+            raise ValueError(
+                "切分配置非法：CHUNK_OVERLAP 必须小于 CHUNK_SIZE，"
+                f"当前为 {self.chunk_overlap} / {self.chunk_size}"
+            )
+        _check_int("TABLE_CHUNK_SIZE", self.table_chunk_size, 1)
+        _check_int("TABLE_CHUNK_OVERLAP", self.table_chunk_overlap, 0)
+        if self.table_chunk_overlap >= self.table_chunk_size:
+            raise ValueError(
+                "切分配置非法：TABLE_CHUNK_OVERLAP 必须小于 TABLE_CHUNK_SIZE，"
+                f"当前为 {self.table_chunk_overlap} / {self.table_chunk_size}"
+            )
+        _check_int("TABLE_SMALL_ROWS", self.small_table_rows, 0)
+
+    @classmethod
+    def from_config(cls, config) -> "SplitConfig":
+        """
+        从 Config 类读取切分参数并校验。应用启动时调用，配置非法会直接报错而不是静默使用默认值。
+        """
+        return cls(
+            chunk_size=config.CHUNK_SIZE,
+            chunk_overlap=config.CHUNK_OVERLAP,
+            table_chunk_size=config.TABLE_CHUNK_SIZE,
+            table_chunk_overlap=config.TABLE_CHUNK_OVERLAP,
+            small_table_rows=config.TABLE_SMALL_ROWS,
+        )
+
+
+def resolve_split_config() -> SplitConfig:
+    """读取当前 Config 的切分配置；延迟导入避免 config 与切分模块循环依赖。"""
+    from config import Config
+
+    return SplitConfig.from_config(Config)
+
 
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.+)")
 TABLE_ROW_RE = re.compile(r"^\s*\|.*\|\s*$")
@@ -236,29 +309,60 @@ def is_broken_table(rows: list[list[str]]) -> bool:
     return False
 
 
-def _pack(items: list[tuple[int, str]], max_chars: int):
-    """把（行号，行文本）按字数上限打包成批，单行超长时单独成一批。"""
+def _pack(items: list[tuple[int, str]], max_chars: int, overlap_chars: int = 0):
+    """
+    把（行号，行文本）按字数上限打包成批，单行超长时单独成一批。
+
+    overlap_chars > 0 时，下一批会从上一批末尾取若干行作为重叠，累计字符数不超过
+    overlap_chars。重叠按整行复制，避免把一个表格单元格拆到两个片段里。
+    """
     batch, size = [], 0
     for item in items:
         # 加上当前行会超出上限时，先把已攒的一批输出
-        if batch and size + len(item[1]) > max_chars:
+        if batch and size + 1 + len(item[1]) > max_chars:
             yield batch
-            batch, size = [], 0
+            if overlap_chars:
+                # 给新行和换行符留出空间，超长的新行单独成块。
+                tail_limit = min(overlap_chars, max_chars - len(item[1]) - 1)
+                tail: list[tuple[int, str]] = []
+                tail_size = 0
+                for previous in reversed(batch):
+                    next_tail_size = tail_size + bool(tail) + len(previous[1])
+                    if next_tail_size > tail_limit:
+                        break
+                    tail.insert(0, previous)
+                    tail_size = next_tail_size
+                batch, size = tail, tail_size
+            else:
+                batch, size = [], 0
+        size += bool(batch) + len(item[1])
         batch.append(item)
-        size += len(item[1])
     if batch:
         yield batch
 
 
 def table_to_docs(header: list[str], rows: list[list[str]],
                   context: str, base_metadata: dict,
-                  small_table_rows: int = 5, max_chars: int = 500, group_by: str | None = None) -> list[LCDocument]:
+                  small_table_rows: int = DEFAULT_TABLE_SMALL_ROWS,
+                  max_chars: int = DEFAULT_TABLE_CHUNK_SIZE,
+                  group_by: str | None = None,
+                  overlap_chars: int = DEFAULT_TABLE_CHUNK_OVERLAP) -> list[LCDocument]:
     """
     把表格转换成 chunk：小表整表一块；大表按分组列聚合，再按字数上限打包。
     :param group_by: 分组列名，如“模块”；为None或表头中不存在时整表作为一组
     :param context: 表格的上下文，如“费用报销流程 > 差旅标准”
     :param small_table_rows: 不超过该行数的小表整表作为一个 chunk
+    :param max_chars: 大表每个 chunk 允许的表体字符数，单行超长时仍单独成块
+    :param overlap_chars: 相邻大表 chunk 重复上一块末尾的行，累计不超过该字符数；0 表示不重叠
     """
+    _check_int("TABLE_SMALL_ROWS", small_table_rows, 0)
+    _check_int("TABLE_CHUNK_SIZE", max_chars, 1)
+    _check_int("TABLE_CHUNK_OVERLAP", overlap_chars, 0)
+    if overlap_chars >= max_chars:
+        raise ValueError(
+            "切分配置非法：TABLE_CHUNK_OVERLAP 必须小于 TABLE_CHUNK_SIZE，"
+            f"当前为 {overlap_chars} / {max_chars}"
+        )
 
     def fmt(row):
         return "；".join(f"{h}: {v}" for h, v in zip(header, row) if v.strip())
@@ -277,7 +381,7 @@ def table_to_docs(header: list[str], rows: list[list[str]],
     docs = []
     for key, items in groups.items():
         ctx = f"{context} > {group_by}: {key}" if key is not None else context
-        for batch in _pack(items, max_chars):
+        for batch in _pack(items, max_chars, overlap_chars):
             docs.append(LCDocument(
                 page_content=ctx + "\n" + "\n".join(text for _, text in batch),
                 # Chroma 的 metadata 只支持标量，用起止行号代替行号列表
@@ -286,11 +390,20 @@ def table_to_docs(header: list[str], rows: list[list[str]],
     return docs
 
 
-def split_markdown(md_text: str, title: str, base_metadata: dict) -> list[LCDocument]:
-    """统一切分入口：段落按长度切，表格按行切，每个 chunk 都带标题路径。"""
+def split_markdown(md_text: str, title: str, base_metadata: dict,
+                   split_config: SplitConfig | None = None) -> list[LCDocument]:
+    """
+    统一切分入口：段落按长度切，表格按行切，每个 chunk 都带标题路径。
+
+    :param md_text: 解析后的 Markdown 全文
+    :param title: 文档标题，拼在每个 chunk 开头作为上下文
+    :param base_metadata: 写入每个 chunk 的基础 metadata（kb_id、doc_id、file_name）
+    :param split_config: 切分参数；为 None 时从 Config 读取，默认值与 T01 基线一致
+    """
+    split_config = split_config or resolve_split_config()
     text_splitter = RecursiveCharacterTextSplitter(
-        chunk_size=500,
-        chunk_overlap=50,
+        chunk_size=split_config.chunk_size,
+        chunk_overlap=split_config.chunk_overlap,
         separators=["\n\n", "\n", "。", "！", "？", "；", "，", " ", ""],
     )
     docs = []
@@ -320,5 +433,10 @@ def split_markdown(md_text: str, title: str, base_metadata: dict) -> list[LCDocu
                 for piece in text_splitter.split_text(text):
                     docs.append(LCDocument(page_content=f"{context}\n{piece}", metadata=dict(meta)))
             else:
-                docs.extend(table_to_docs(header, rows, context, meta))
+                docs.extend(table_to_docs(
+                    header, rows, context, meta,
+                    small_table_rows=split_config.small_table_rows,
+                    max_chars=split_config.table_chunk_size,
+                    overlap_chars=split_config.table_chunk_overlap,
+                ))
     return docs

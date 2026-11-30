@@ -37,7 +37,7 @@ async function handleLogin() {
     <div class="login-card">
       <div class="title">
         <el-icon :size="32" color="#409eff"><ChatDotRound /></el-icon>
-        <h2>企业知识库问答系统</h2>
+        <h2>个人知识库问答系统</h2>
       </div>
       <p class="subtitle">基于 LangChain + Ollama 的 RAG 智能助手</p>
 

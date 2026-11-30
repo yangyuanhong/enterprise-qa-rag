@@ -25,7 +25,7 @@ async function loadList() {
 const dialogVisible = ref(false)
 const formRef = ref<FormInstance>()
 const editingId = ref<number | null>(null)
-const form = reactive({ name: '', description: '' })
+const form = reactive({ name: '', description: '', allow_online: true })
 const rules: FormRules = {
   name: [{ required: true, message: '请输入名称', trigger: 'blur' }],
 }
@@ -36,7 +36,11 @@ const rules: FormRules = {
  */
 function openDialog(row?: KnowledgeBase) {
   editingId.value = row?.id ?? null
-  Object.assign(form, { name: row?.name ?? '', description: row?.description ?? '' })
+  Object.assign(form, {
+    name: row?.name ?? '',
+    description: row?.description ?? '',
+    allow_online: row?.allow_online !== false,
+  })
   dialogVisible.value = true
   formRef.value?.clearValidate()
 }
@@ -82,6 +86,13 @@ onMounted(loadList)
       <el-table-column prop="id" label="ID" width="70" />
       <el-table-column prop="name" label="名称" width="180" />
       <el-table-column prop="description" label="描述" show-overflow-tooltip />
+      <el-table-column label="线上模型" width="110">
+        <template #default="{ row }">
+          <el-tag :type="row.allow_online === false ? 'warning' : 'success'">
+            {{ row.allow_online === false ? '禁止外发' : '允许' }}
+          </el-tag>
+        </template>
+      </el-table-column>
       <el-table-column label="文档数" width="100">
         <template #default="{ row }">
           <el-button link type="primary" @click="viewDocs(row)">{{ row.doc_count }}</el-button>
@@ -104,6 +115,10 @@ onMounted(loadList)
         <el-form-item label="描述">
           <el-input v-model="form.description" type="textarea" :rows="3" maxlength="500" show-word-limit />
         </el-form-item>
+        <el-form-item label="线上模型">
+          <el-switch v-model="form.allow_online" active-text="允许外发" inactive-text="禁止外发" />
+          <div class="online-hint">禁止外发后，切到 OpenAI 兼容服务时该知识库的原文与对话历史不会发送给第三方。</div>
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
@@ -114,6 +129,13 @@ onMounted(loadList)
 </template>
 <style scoped>
 .tip {
+  color: #909399;
+}
+
+.online-hint {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.6;
   color: #909399;
 }
 </style>

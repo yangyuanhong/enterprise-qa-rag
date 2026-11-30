@@ -1,0 +1,165 @@
+{
+  "scenario_id": "T04a-synthetic-v1",
+  "description": "T04a isolated synthetic scenario: two documents with two complete versions, failed residue versions, and one document whose first ingestion failed. All embeddings are fixed 8-dimensional vectors; no model call is needed.",
+  "vector_dim": 8,
+  "query_vector": [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+  "keyword": {
+    "term": "T04A_ALPHA",
+    "case_insensitive_term": "t04a_alpha",
+    "residue_only_term": "T04A_ALPHA_POISON"
+  },
+  "documents": [
+    {
+      "doc_id": 1,
+      "file_name": "alpha_notes.txt",
+      "initial_version": 1,
+      "versions": [
+        {
+          "version": 1,
+          "status": "ready",
+          "chunks": [
+            {
+              "id": "t04a-d1-v1-c0",
+              "seq": 0,
+              "text": "ALPHA legacy c0 旧版本：预算 100 元。T04A_ALPHA_LEGACY",
+              "vector": [0.98, 0.199, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+            },
+            {
+              "id": "t04a-d1-v1-c1",
+              "seq": 1,
+              "text": "ALPHA legacy c1 旧版本：日期 4 月 1 日。T04A_ALPHA_LEGACY",
+              "vector": [0.97, 0.24, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+            }
+          ]
+        },
+        {
+          "version": 2,
+          "status": "ready",
+          "chunks": [
+            {
+              "id": "t04a-d1-v2-c0",
+              "seq": 0,
+              "text": "ALPHA current c0 新版本：预算 200 元。T04A_ALPHA_CURRENT",
+              "vector": [0.7, 0.714, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+            },
+            {
+              "id": "t04a-d1-v2-c1",
+              "seq": 1,
+              "text": "ALPHA current c1 新版本：日期 4 月 2 日。T04A_ALPHA_CURRENT",
+              "vector": [0.68, 0.733, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+            }
+          ]
+        },
+        {
+          "version": 3,
+          "status": "failed",
+          "chunks": [
+            {
+              "id": "t04a-d1-v3-c0",
+              "seq": 0,
+              "text": "ALPHA poison c0 失效残片，不应检索。T04A_ALPHA_POISON",
+              "vector": [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+            },
+            {
+              "id": "t04a-d1-v3-c1",
+              "seq": 1,
+              "text": "ALPHA poison c1 失效残片，不应检索。T04A_ALPHA_POISON",
+              "vector": [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "doc_id": 2,
+      "file_name": "beta_notes.md",
+      "initial_version": 1,
+      "versions": [
+        {
+          "version": 1,
+          "status": "ready",
+          "chunks": [
+            {
+              "id": "t04a-d2-v1-c0",
+              "seq": 0,
+              "text": "BETA legacy c0 旧版本：负责人 张三。T04A_BETA_LEGACY",
+              "vector": [0.96, 0.1, 0.26, 0.0, 0.0, 0.0, 0.0, 0.0]
+            },
+            {
+              "id": "t04a-d2-v1-c1",
+              "seq": 1,
+              "text": "BETA legacy c1 旧版本：地点 A 座。T04A_BETA_LEGACY",
+              "vector": [0.95, 0.12, 0.28, 0.0, 0.0, 0.0, 0.0, 0.0]
+            }
+          ]
+        },
+        {
+          "version": 2,
+          "status": "ready",
+          "chunks": [
+            {
+              "id": "t04a-d2-v2-c0",
+              "seq": 0,
+              "text": "BETA current c0 新版本：负责人 李四。T04A_BETA_CURRENT",
+              "vector": [0.68, 0.2, 0.706, 0.0, 0.0, 0.0, 0.0, 0.0]
+            },
+            {
+              "id": "t04a-d2-v2-c1",
+              "seq": 1,
+              "text": "BETA current c1 新版本：地点 B 座。T04A_BETA_CURRENT",
+              "vector": [0.66, 0.22, 0.718, 0.0, 0.0, 0.0, 0.0, 0.0]
+            }
+          ]
+        },
+        {
+          "version": 3,
+          "status": "failed",
+          "chunks": [
+            {
+              "id": "t04a-d2-v3-c0",
+              "seq": 0,
+              "text": "BETA poison c0 失效残片，不应检索。T04A_BETA_POISON",
+              "vector": [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+            },
+            {
+              "id": "t04a-d2-v3-c1",
+              "seq": 1,
+              "text": "BETA poison c1 失效残片，不应检索。T04A_BETA_POISON",
+              "vector": [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "failed_document": {
+    "doc_id": 3,
+    "file_name": "gamma_failed.txt",
+    "versions": [
+      {
+        "version": 1,
+        "status": "failed",
+        "chunks": [
+          {
+            "id": "t04a-d3-v1-c0",
+            "seq": 0,
+            "text": "GAMMA poison 首次入库失败残片，不应检索。T04A_GAMMA_POISON",
+            "vector": [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+          }
+        ]
+      }
+    ]
+  },
+  "legacy_chunk": {
+    "id": "t04a-legacy-0001",
+    "doc_id": 1,
+    "file_name": "legacy_notes.txt",
+    "text": "LEGACY 旧索引片段，用于验证元数据回填，不重新计算向量。",
+    "vector": [0.5, 0.5, 0.5, 0.5, 0.0, 0.0, 0.0, 0.0]
+  },
+  "scale_check": {
+    "chunks": 1200,
+    "docs": 600,
+    "vector_dim": 8
+  }
+}

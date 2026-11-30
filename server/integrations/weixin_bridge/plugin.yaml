@@ -1,0 +1,101 @@
+name: enterprise-kb-weixin-bridge
+version: "1.0.0"
+kind: standalone
+description: >
+  Bridges Weixin (WeChat) incoming image/document attachments from the Hermes
+  gateway into EnterpriseQABase. Hooks the gateway's pre_gateway_dispatch
+  ingress point, accepts only trusted Weixin attachment events, stages each
+  attachment through the configured authenticated upload endpoint or a scoped
+  inbox directory, and imports with stable message-based idempotency so a
+  re-delivered message never re-imports and distinct attachments in one message
+  stay distinct. Also guards Weixin text replies: a TTS call is blocked unless
+  the user explicitly asks for voice, and a failed TTS never reaches the user as
+  an English tool-error/troubleshooting message. Opt-in only; secrets stay out
+  of code, logs and the model.
+author: EnterpriseQABase (project-owned)
+provides_hooks:
+  - pre_gateway_dispatch
+  - post_gateway_admission
+  - pre_llm_call
+  - post_llm_call
+  - pre_tool_call
+  - transform_tool_result
+  - transform_llm_output
+requires_env:
+  - name: KB_INTEGRATION_TOKEN
+    description: "EnterpriseQABase integration token (Bearer); stored only in Hermes .env"
+    prompt: "EnterpriseQABase integration token"
+    password: true
+  - name: KB_BRIDGE_KB_ID
+    description: "Target knowledge base id to import Weixin attachments into"
+    prompt: "Target knowledge base id"
+    password: false
+optional_env:
+  - name: KB_BRIDGE_ENABLED
+    description: "Master opt-in switch for the Weixin attachment bridge (default off)"
+    prompt: "Enable the Weixin attachment bridge? (1/true/on)"
+    password: false
+  - name: KB_API_BASE_URL
+    description: "EnterpriseQABase Flask address (default http://127.0.0.1:5000)"
+    prompt: "EnterpriseQABase API base URL"
+    password: false
+  - name: KB_BRIDGE_MODE
+    description: "Attachment staging mode: upload (default) or inbox"
+    prompt: "Staging mode (upload|inbox)"
+    password: false
+  - name: KB_BRIDGE_INBOX_DIR
+    description: "Scoped inbox directory the Flask process can read (required for inbox mode)"
+    prompt: "Inbox directory for inbox mode"
+    password: false
+  - name: KB_BRIDGE_SOURCE
+    description: "Idempotency source tag for imports (default hermes-weixin)"
+    prompt: "Idempotency source tag"
+    password: false
+  - name: KB_BRIDGE_NOTIFY
+    description: "Append a short import status line to the event so the agent can acknowledge (default on)"
+    prompt: "Append status notice to the message (1/true/on)"
+    password: false
+  - name: KB_BRIDGE_TIMEOUT_SECONDS
+    description: "Per-request timeout to EnterpriseQABase in seconds (default 30)"
+    prompt: "Request timeout in seconds"
+    password: false
+  - name: KB_BRIDGE_MAX_ATTACHMENTS
+    description: "Maximum attachments imported from a single message (default 20)"
+    prompt: "Maximum attachments per message"
+    password: false
+  - name: KB_BRIDGE_OCR_TIMEOUT_SECONDS
+    description: "Seconds to wait for image OCR to finish before giving up (default 180)"
+    prompt: "Image OCR timeout in seconds"
+    password: false
+  - name: KB_BRIDGE_OCR_POLL_SECONDS
+    description: "Poll interval while waiting for image OCR (default 1.0)"
+    prompt: "Image OCR poll interval in seconds"
+    password: false
+  - name: KB_BRIDGE_OCR_MESSAGE_LIMIT
+    description: "Max characters per Weixin OCR reply message (default 2000)"
+    prompt: "Max characters per OCR reply message"
+    password: false
+  - name: KB_BRIDGE_RESOURCE_ADMISSION
+    description: "Gate WeChat local-model turns behind the backend image/PDF resource lease (default on)"
+    prompt: "Enable WeChat GPU admission control? (1/true/on)"
+    password: false
+  - name: KB_BRIDGE_RESOURCE_QUEUE_LIMIT
+    description: "Max WeChat messages waiting for indexing to release the GPU lease (default 8)"
+    prompt: "Resource admission queue limit"
+    password: false
+  - name: KB_BRIDGE_RESOURCE_QUEUE_TIMEOUT_SECONDS
+    description: "Max seconds an ordinary WeChat message waits for indexing (default 120)"
+    prompt: "Resource admission queue timeout seconds"
+    password: false
+  - name: KB_BRIDGE_RESOURCE_POLL_SECONDS
+    description: "Poll interval while waiting for indexing (default 1.0)"
+    prompt: "Resource admission poll seconds"
+    password: false
+  - name: KB_BRIDGE_RESOURCE_MODEL_WAIT_SECONDS
+    description: "Max seconds pre_llm_call waits for a local-model lease (default 20)"
+    prompt: "Local-model lease wait seconds"
+    password: false
+  - name: KB_BRIDGE_RESOURCE_LEASE_TTL_SECONDS
+    description: "TTL for a WeChat local-model lease if post_llm_call cannot release it (default 300)"
+    prompt: "Local-model lease TTL seconds"
+    password: false
