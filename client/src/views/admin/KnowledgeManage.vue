@@ -78,7 +78,7 @@ onMounted(loadList)
 <template>
   <div class="page-card">
     <div class="toolbar">
-      <span class="tip">知识库用于对文档分类，问答时可以选择只在某个知识库中检索</span>
+      <span class="toolbar-note">知识库用于对文档分类，问答时可以选择只在某个知识库中检索</span>
       <el-button type="primary" icon="Plus" @click="openDialog()">新增知识库</el-button>
     </div>
 
@@ -99,7 +99,7 @@ onMounted(loadList)
         </template>
       </el-table-column>
       <el-table-column prop="created_at" label="创建时间" width="180" />
-      <el-table-column label="操作" width="150" fixed="right">
+      <el-table-column label="操作" width="150">
         <template #default="{ row }">
           <el-button link type="primary" @click="openDialog(row)">编辑</el-button>
           <el-button link type="danger" @click="removeKb(row)">删除</el-button>
@@ -108,7 +108,7 @@ onMounted(loadList)
     </el-table>
 
     <el-dialog v-model="dialogVisible" :title="editingId ? '编辑知识库' : '新增知识库'" width="480px">
-      <el-form ref="formRef" :model="form" :rules="rules" label-width="60px">
+      <el-form ref="formRef" :model="form" :rules="rules" label-width="80px">
         <el-form-item label="名称" prop="name">
           <el-input v-model="form.name" maxlength="100" />
         </el-form-item>
@@ -128,14 +128,10 @@ onMounted(loadList)
   </div>
 </template>
 <style scoped>
-.tip {
-  color: #909399;
-}
-
 .online-hint {
   margin-top: 4px;
   font-size: 12px;
   line-height: 1.6;
-  color: #909399;
+  color: var(--app-text-muted);
 }
 </style>

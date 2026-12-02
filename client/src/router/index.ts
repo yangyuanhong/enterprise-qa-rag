@@ -75,6 +75,18 @@ router.onError((error, to) => {
 
 // 全局前置守卫：未登录跳登录页，普通用户禁止进入管理后台
 router.beforeEach(async (to) => {
+  // 静态服务器或外部链接可能给路径补上尾部斜杠。侧栏菜单以无斜杠路径作为
+  // index，保留 “/admin/model-settings/” 会匹配不到 active，点击同一项也会被
+  // 当成重复导航而不跳转；先做一次 replace 规范化。
+  if (to.path.length > 1 && to.path.endsWith('/')) {
+    return {
+      path: to.path.replace(/\/+$/, '') || '/',
+      query: to.query,
+      hash: to.hash,
+      replace: true,
+    }
+  }
+
   // Vite 检测到依赖重新优化时会自行整页刷新，可能覆盖上面的目标跳转并落回
   // 登录页。只要还留着待重试目标，就先把它送回目标路由（只重试一次）。
   const pendingReload = sessionStorage.getItem(ROUTE_RELOAD_KEY)

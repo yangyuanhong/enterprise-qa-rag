@@ -10,7 +10,7 @@
       "token_sha256": "64 位十六进制 SHA-256",
       "username": "hermes",
       "kb_ids": [1, 2],
-      "permissions": ["kb:read", "document:read", "document:write", "search", "ask"]
+      "permissions": ["kb:read", "document:read", "document:write", "search", "ask", "memory"]
     }
   ]
 }
@@ -48,6 +48,8 @@ KNOWN_PERMISSIONS = frozenset({
     "document:write",
     "search",
     "ask",
+    # 仅允许显式微信偏好 CRUD；不包含任何知识库/文档/问答能力。
+    "memory",
 })
 MIN_TOKEN_LENGTH = 20
 TOKEN_HASH_RE_LEN = 64

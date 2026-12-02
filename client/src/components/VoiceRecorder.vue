@@ -142,16 +142,18 @@ onBeforeUnmount(() => {
 
 .mic-btn {
   flex-shrink: 0;
-  background: #fff;
-  border: 1px solid #dcdfe6;
-  color: #409eff;
+  width: 36px;
+  height: 36px;
+  background: var(--app-surface);
+  border: 1px solid var(--app-border);
+  color: var(--app-text-secondary);
 }
 
 .mic-btn:hover,
 .mic-btn:focus {
-  color: #409eff;
-  border-color: #c6e2ff;
-  background: #ecf5ff;
+  color: var(--app-accent);
+  border-color: var(--app-accent-soft-strong);
+  background: var(--app-accent-soft);
 }
 
 .mic-btn.recording {
@@ -161,16 +163,16 @@ onBeforeUnmount(() => {
 @keyframes pulse {
   0%,
   100% {
-    box-shadow: 0 0 0 0 rgba(245, 108, 108, 0.5);
+    box-shadow: 0 0 0 0 rgba(196, 61, 61, 0.4);
   }
   50% {
-    box-shadow: 0 0 0 6px rgba(245, 108, 108, 0);
+    box-shadow: 0 0 0 6px rgba(196, 61, 61, 0);
   }
 }
 
 .rec-timer {
   font-variant-numeric: tabular-nums;
-  color: #f56c6c;
+  color: var(--app-danger);
   font-size: 13px;
 }
 

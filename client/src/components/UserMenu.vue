@@ -51,12 +51,12 @@ async function submitPassword() {
 </script>
 
 <template>
-  <el-dropdown @command="handleCommand">
+  <el-dropdown trigger="click" @command="handleCommand">
     <span class="user-name">
-      <el-avatar :size="28" icon="UserFilled" />
-      {{ store.user?.nickname }}
-      <el-tag v-if="store.isAdmin" size="small" effect="plain">管理员</el-tag>
-      <el-icon><ArrowDown /></el-icon>
+      <el-avatar :size="28" icon="UserFilled" class="user-avatar" />
+      <span class="user-nickname">{{ store.user?.nickname }}</span>
+      <el-tag v-if="store.isAdmin" size="small" effect="plain" class="role-tag">管理员</el-tag>
+      <el-icon class="chevron"><ArrowDown /></el-icon>
     </span>
     <template #dropdown>
       <el-dropdown-menu>
@@ -87,10 +87,61 @@ async function submitPassword() {
 
 <style scoped>
 .user-name {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 8px;
+  padding: 3px 6px;
+  border-radius: var(--app-radius);
+  color: var(--app-text);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
   cursor: pointer;
   outline: none;
+  transition: background-color 0.15s ease;
+}
+
+.user-name:hover {
+  background: var(--app-surface-hover);
+}
+
+.user-avatar {
+  flex-shrink: 0;
+  background: var(--app-accent-soft);
+  color: var(--app-accent);
+  font-size: 14px;
+}
+
+.user-nickname {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.role-tag {
+  height: 20px;
+  padding: 0 6px;
+  color: var(--app-text-secondary);
+  background: var(--app-surface-muted);
+  border-color: var(--app-border);
+  font-size: 11px;
+}
+
+.chevron {
+  color: var(--app-text-muted);
+  font-size: 12px;
+}
+
+@media (max-width: 640px) {
+  .user-nickname,
+  .role-tag {
+    display: none;
+  }
+
+  .user-name {
+    gap: 4px;
+    padding: 3px;
+  }
 }
 </style>

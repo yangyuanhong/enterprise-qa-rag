@@ -9,8 +9,11 @@ import re
 from flask import Blueprint, g, request
 
 from config import Config
+from services.document_intent import classify as classify_local_document_intent
 from services.integration_auth import integration_required
 from services.integration_service import IntegrationError, IntegrationService
+from services.local_summary import summarize as summarize_local
+from services.wechat_preference_service import WechatPreferenceService
 from services.resource_scheduler import (
     MODEL_KIND,
     ResourceBusy,
@@ -45,6 +48,22 @@ def _int_arg(value, name: str) -> int:
     if number <= 0:
         raise IntegrationError(f"{name} 必须是正整数", "invalid_request")
     return number
+
+
+def _json_object() -> dict:
+    body = request.get_json(silent=True)
+    if body is None:
+        return {}
+    if not isinstance(body, dict):
+        raise IntegrationError("请求体必须是 JSON 对象", "invalid_request")
+    return body
+
+
+def _preference_pair(body: dict) -> tuple:
+    preference = body.get("preference")
+    if not isinstance(preference, dict):
+        raise IntegrationError("preference 必须是对象", "invalid_request")
+    return preference.get("key"), preference.get("value")
 
 
 @integration_bp.get("/knowledge")
@@ -231,6 +250,84 @@ def import_document():
         result = IntegrationService.import_inbox(
             g.integration_principal, inbox_file, **common)
     return success(result, "已加入处理队列")
+
+
+@integration_bp.post("/memory/list")
+@integration_required("memory")
+def memory_list():
+    """列出当前可信微信发送者、当前会话范围内的显式偏好。"""
+    body = _json_object()
+    return success(WechatPreferenceService.list_preferences(
+        g.integration_principal, body.get("identity")))
+
+
+@integration_bp.post("/memory/remember")
+@integration_required("memory")
+def memory_remember():
+    """记住/覆盖一个允许的偏好；不接收聊天原文或附件。"""
+    body = _json_object()
+    key, value = _preference_pair(body)
+    return success(WechatPreferenceService.remember(
+        g.integration_principal, body.get("identity"), key, value))
+
+
+@integration_bp.post("/memory/update")
+@integration_required("memory")
+def memory_update():
+    """更新一个已经存在的偏好；不存在时返回 not_found。"""
+    body = _json_object()
+    key, value = _preference_pair(body)
+    return success(WechatPreferenceService.update(
+        g.integration_principal, body.get("identity"), key, value))
+
+
+@integration_bp.post("/memory/forget")
+@integration_required("memory")
+def memory_forget():
+    """删除一个偏好；不传 key 表示删除该发送者当前会话范围的全部偏好。"""
+    body = _json_object()
+    return success(WechatPreferenceService.forget(
+        g.integration_principal, body.get("identity"), body.get("key")))
+
+
+@integration_bp.post("/document-intent")
+@integration_required("ask")
+def document_intent():
+    """在本地模型边界上分类一条微信文档意图；只接收当前消息和上传布尔值。
+
+    模型永远看不到文件名、文档/知识库编号、原文片段或聊天历史。返回结构是有界的
+    五布尔 JSON；``status`` 不是 ``ok`` 时调用方必须回退到保守的本地规则。
+    """
+    body = _json_object()
+    extra = set(body) - {"text", "has_recent_upload"}
+    if extra:
+        raise IntegrationError("只接受 text 和 has_recent_upload", "invalid_request")
+    text = body.get("text")
+    if not isinstance(text, str) or not text.strip():
+        raise IntegrationError("text 必须是非空字符串", "invalid_request")
+    has_recent_upload = body.get("has_recent_upload")
+    if not isinstance(has_recent_upload, bool):
+        raise IntegrationError("has_recent_upload 必须是布尔值", "invalid_request")
+    return success(classify_local_document_intent(text, has_recent_upload))
+
+
+@integration_bp.post("/summarize")
+@integration_required("ask")
+def summarize():
+    body = _json_object()
+    doc_id = body.get("doc_id")
+    if doc_id is not None:
+        doc_id = _int_arg(doc_id, "doc_id")
+    display_name = body.get("display_name")
+    if display_name is not None and not isinstance(display_name, str):
+        raise IntegrationError("display_name 必须是字符串", "invalid_request")
+    auto_probe = body.get("auto_probe", False)
+    if not isinstance(auto_probe, bool):
+        raise IntegrationError("auto_probe 必须是布尔值", "invalid_request")
+    return success(summarize_local(
+        g.integration_principal, body.get("question"), kb_id=body.get("kb_id"),
+        doc_id=doc_id, display_name=display_name, auto_probe=auto_probe,
+    ))
 
 
 @integration_bp.post("/ask")

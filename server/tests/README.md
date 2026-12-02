@@ -28,6 +28,7 @@
 | `test_t07c_messages.py` | T07c 状态持久化、同会话并发、生成中删除、取消/断流恢复、stale generating 归一化、旧历史兼容、前端清洗接线 |
 | `test_t08_security.py` | T08 专用密码哈希/旧 MD5 透明迁移、生产默认密钥与默认密码防护、维护模式拦截、安全错误响应 |
 | `test_t09_integration.py` | T09/T11 集成凭据、范围强制、检索 parity、chunk 有效版本、导入幂等/同内容去重复用、收件目录边界、受控上传和可选问答 |
+| `test_t22_wechat_memory.py` | T22 微信显式偏好：名字/语言/格式 CRUD、跨会话、发送者/群/账号/安装隔离、`memory` 权限拒绝、无聊天/附件内容、T22 迁移与 `init.sql` 契约 |
 | `test_t13_security_hardening.py` | T13 登录限流、JWT 主动失效（token_version）、模型配置密钥/URL 校验/Key 保留/解密失败 |
 | `test_t14_online_guard.py` | T14 知识库线上外发限制：开关/范围/守卫前置（SQLite + mock） |
 | `test_t15_ops.py` | T15 waitress 单进程执行器生命周期、分页上限与 LIKE 转义、日志轮转 |

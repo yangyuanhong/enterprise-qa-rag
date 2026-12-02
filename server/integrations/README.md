@@ -27,6 +27,22 @@ MCP 进程的 stdout 只允许协议消息；日志必须写 stderr。业务代�
 | `chunk_get` | `chunk_id` | 只返回当前 active 版本片段；越界/失效拒绝 |
 | `knowledge_ask` | `question`/`kb_id`/`session_id` | 可选，复用项目 Agent；一次性 JSON |
 
+## 微信偏好集成接口（非 MCP 工具）
+
+仅桥接插件使用，需要集成凭据的 `memory` 权限：
+
+| 接口 | 参数 | 行为 |
+| --- | --- | --- |
+| `POST /api/integration/memory/list` | `identity` | 只列显式偏好（名字/回复语言/回复格式） |
+| `POST /api/integration/memory/remember` | `identity` + `preference.key/value` | 记住/覆盖一个允许的偏好；不接收聊天原文 |
+| `POST /api/integration/memory/update` | `identity` + `preference.key/value` | 只更新已存在的偏好 |
+| `POST /api/integration/memory/forget` | `identity` + 可选 `key` | 删除一项；省略 `key` 删除该身份当前范围全部偏好 |
+
+`identity` 只接受 `account_id`/`sender_id`/`chat_id`/`chat_type`，必须由可信网关从 Hermes
+事件和 `WEIXIN_ACCOUNT_ID` 得到；`user_id`/`username`/`client_name` 等账号覆盖字段一律忽略。
+服务端按 token 对应的安装/绑定账号 + WeChat bot 账号 + 发送者 + 会话范围计算 SHA-256，DM 与群、
+不同群、不同 bot 账号、不同安装之间互相隔离；数据库不保存聊天/附件/文档/历史内容。
+
 成功结构：`{"ok": true, "data": ...}`；失败结构：`{"ok": false, "error": {"code": "...", "message": "...", "status": 400}}`。
 
 常见错误码：`unauthorized`、`scope_denied`、`invalid_request`、`not_found`、`queue_full`、`upload_not_found`、`upload_consumed`、`previous_import_deleted`、`kb_required`、`integration_disabled`、`integration_misconfigured`、`service_unreachable`。
@@ -38,4 +54,5 @@ MCP 进程的 stdout 只允许协议消息；日志必须写 stderr。业务代�
 - `inbox_file` 只能是 `INTEGRATION_INBOX_DIR` 内的相对标识；绝对路径、`..`、URL/UNC/设备路径、符号链接逃逸被拒绝。
 - 受控上传先返回 `upload_id`，不开放任意文件读取；不提供任意 URL 下载。
 - 幂等键只保证“同一稳定来源消息”不重复入库；文件哈希只作提示。
+- `memory` 权限只允许三类有界偏好 CRUD；不授予 KB/文档/检索/问答权限，也不保存聊天原文、附件或历史。
 - 不打印 token/密码；错误响应不返回内部绝对路径。

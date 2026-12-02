@@ -34,71 +34,326 @@ async function handleLogin() {
 </script>
 <template>
   <div class="login-page">
-    <div class="login-card">
-      <div class="title">
-        <el-icon :size="32" color="#409eff"><ChatDotRound /></el-icon>
-        <h2>个人知识库问答系统</h2>
-      </div>
-      <p class="subtitle">基于 LangChain + Ollama 的 RAG 智能助手</p>
+    <div class="login-shell">
+      <section class="intro">
+        <div class="intro-brand">
+          <span class="brand-mark">
+            <el-icon :size="18"><ChatDotRound /></el-icon>
+          </span>
+          <span>个人知识库问答系统</span>
+        </div>
 
-      <el-form ref="formRef" :model="form" :rules="rules" size="large" @keyup.enter="handleLogin">
-        <el-form-item prop="username">
-          <el-input v-model="form.username" placeholder="账号" prefix-icon="User" />
-        </el-form-item>
-        <el-form-item prop="password">
-          <el-input v-model="form.password" type="password" placeholder="密码" prefix-icon="Lock" show-password />
-        </el-form-item>
-        <el-button type="primary" class="login-btn" :loading="loading" @click="handleLogin">登 录</el-button>
-      </el-form>
+        <div class="intro-copy">
+          <h1>让知识库里的内容<br />可以直接被问出来</h1>
+          <p>基于 LangChain + Ollama 的 RAG 智能助手，检索个人知识库，并给出可核对的原文引用。</p>
+        </div>
 
-      <p class="tip">测试账号：admin（管理员）/ zhangsan（普通用户），密码 123456</p>
+        <ul class="capabilities">
+          <li>
+            <span class="cap-index">01</span>
+            <div>
+              <strong>知识库与文档</strong>
+              <small>分类、上传、索引状态集中管理</small>
+            </div>
+          </li>
+          <li>
+            <span class="cap-index">02</span>
+            <div>
+              <strong>带引用的问答</strong>
+              <small>流式回答，标注答案实际引用的片段</small>
+            </div>
+          </li>
+          <li>
+            <span class="cap-index">03</span>
+            <div>
+              <strong>原文检索</strong>
+              <small>按知识库或文档定位真实原文</small>
+            </div>
+          </li>
+        </ul>
+
+        <p class="intro-foot">内部知识资产 · 仅限授权账号访问</p>
+      </section>
+
+      <section class="form-panel">
+        <div class="form-head">
+          <div class="form-brand">
+            <span class="brand-mark">
+              <el-icon :size="18"><ChatDotRound /></el-icon>
+            </span>
+            <span>个人知识库</span>
+          </div>
+          <h2>登录</h2>
+          <p>使用你的账号进入知识空间</p>
+        </div>
+
+        <el-form
+          ref="formRef"
+          :model="form"
+          :rules="rules"
+          label-position="top"
+          size="large"
+          @keyup.enter="handleLogin"
+        >
+          <el-form-item label="账号" prop="username">
+            <el-input
+              v-model="form.username"
+              placeholder="请输入账号"
+              prefix-icon="User"
+              autocomplete="username"
+              autofocus
+            />
+          </el-form-item>
+          <el-form-item label="密码" prop="password">
+            <el-input
+              v-model="form.password"
+              type="password"
+              placeholder="请输入密码"
+              prefix-icon="Lock"
+              autocomplete="current-password"
+              show-password
+            />
+          </el-form-item>
+          <el-button type="primary" class="login-btn" :loading="loading" @click="handleLogin">
+            登录
+          </el-button>
+        </el-form>
+
+        <div class="account-tip">
+          <span>测试账号</span>
+          <p>admin（管理员）/ zhangsan（普通用户）<br />密码 123456</p>
+        </div>
+      </section>
     </div>
   </div>
 </template>
 
 <style scoped>
 .login-page {
-  height: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(135deg, #e8f1ff 0%, #f5f7fa 100%);
+  min-height: 100%;
+  padding: 32px 24px;
+  background-color: var(--app-bg);
+  background-image: radial-gradient(circle at 1px 1px, rgba(28, 36, 48, 0.055) 1px, transparent 0);
+  background-size: 22px 22px;
 }
 
-.login-card {
-  width: 400px;
-  padding: 40px 36px 28px;
-  background: #fff;
-  border-radius: 12px;
-  box-shadow: 0 8px 24px rgba(64, 158, 255, 0.12);
+.login-shell {
+  display: grid;
+  grid-template-columns: 1.08fr 1fr;
+  width: min(clamp(960px, 58vw, 1120px), 100%);
+  background: var(--app-surface);
+  border: 1px solid var(--app-border);
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 0 24px 64px rgba(16, 24, 40, 0.08);
 }
 
-.title {
+.intro {
+  display: flex;
+  flex-direction: column;
+  gap: 36px;
+  padding: 44px 44px 32px;
+  border-right: 1px solid var(--app-border);
+  background:
+    radial-gradient(circle at 18% 8%, rgba(36, 91, 214, 0.08), transparent 42%),
+    linear-gradient(180deg, #f9fafc 0%, #f0f3f8 100%);
+}
+
+.intro-brand {
   display: flex;
   align-items: center;
-  justify-content: center;
   gap: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--app-text);
 }
 
-.title h2 {
+.brand-mark {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: var(--app-accent);
+  color: #fff;
+}
+
+.intro-copy h1 {
+  margin: 0 0 14px;
+  font-size: 27px;
+  line-height: 1.45;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--app-text);
+}
+
+.intro-copy p {
+  max-width: 360px;
   margin: 0;
-  font-size: 22px;
+  font-size: 13.5px;
+  line-height: 1.8;
+  color: var(--app-text-muted);
 }
 
-.subtitle {
-  margin: 8px 0 28px;
-  text-align: center;
-  color: #909399;
+.capabilities {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.capabilities li {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.cap-index {
+  flex-shrink: 0;
+  padding-top: 1px;
+  font-family: var(--app-font-mono);
+  font-size: 11px;
+  color: var(--app-accent);
+  letter-spacing: 0.04em;
+}
+
+.capabilities strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--app-text);
+}
+
+.capabilities small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--app-text-muted);
+}
+
+.intro-foot {
+  margin: auto 0 0;
+  padding-top: 20px;
+  border-top: 1px solid var(--app-border);
+  font-size: 11.5px;
+  letter-spacing: 0.02em;
+  color: var(--app-text-faint);
+}
+
+.form-panel {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 52px 48px;
+  background: var(--app-surface);
+}
+
+.form-brand {
+  display: none;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 28px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.form-head h2 {
+  margin: 0 0 6px;
+  font-size: 22px;
+  line-height: 1.4;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.form-head p {
+  margin: 0 0 28px;
+  font-size: 13px;
+  color: var(--app-text-muted);
+}
+
+.form-panel :deep(.el-form-item) {
+  margin-bottom: 20px;
+}
+
+.form-panel :deep(.el-form-item__label) {
+  padding-bottom: 6px;
+  font-size: 12.5px;
+  color: var(--app-text-secondary);
 }
 
 .login-btn {
   width: 100%;
+  height: 42px;
+  margin-top: 4px;
+  font-size: 14px;
 }
 
-.tip {
-  margin: 20px 0 0;
+.account-tip {
+  margin-top: 26px;
+  padding: 12px 14px;
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+  background: var(--app-surface-muted);
   font-size: 12px;
-  text-align: center;
-  color: #a8abb2;
+  line-height: 1.7;
+  color: var(--app-text-secondary);
+}
+
+.account-tip span {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--app-text-muted);
+}
+
+.account-tip p {
+  margin: 0;
+}
+
+@media (max-width: 860px) {
+  .login-shell {
+    grid-template-columns: 1fr;
+    width: min(440px, 100%);
+  }
+
+  .intro {
+    display: none;
+  }
+
+  .form-panel {
+    padding: 36px 32px;
+  }
+
+  .form-brand {
+    display: flex;
+  }
+}
+
+@media (max-width: 520px) {
+  .login-page {
+    padding: 16px;
+  }
+
+  .login-shell {
+    border-radius: 12px;
+  }
+
+  .form-panel {
+    padding: 28px 22px;
+  }
+
+  .form-head h2 {
+    font-size: 20px;
+  }
 }
 </style>

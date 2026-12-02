@@ -133,7 +133,7 @@ onMounted(loadList)
         </template>
       </el-table-column>
       <el-table-column prop="created_at" label="创建时间" width="180" />
-      <el-table-column label="操作" width="260" fixed="right">
+      <el-table-column label="操作" width="240">
         <template #default="{ row }">
           <el-button link type="primary" @click="openDialog(row)">编辑</el-button>
           <el-button link type="warning" :disabled="row.id === store.user?.id" @click="toggleStatus(row)">
@@ -183,7 +183,7 @@ onMounted(loadList)
 
 <style scoped>
 .form-tip {
-  color: #909399;
+  color: var(--app-text-muted);
   font-size: 13px;
 }
 </style>

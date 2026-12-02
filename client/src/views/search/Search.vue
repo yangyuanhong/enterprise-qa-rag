@@ -91,90 +91,103 @@ onMounted(async () => {
   <div class="search-page">
     <header class="header">
       <div class="brand">
-        <el-icon :size="22"><Search /></el-icon>
-        <span>原文检索</span>
+        <span class="brand-mark">
+          <el-icon :size="17"><Search /></el-icon>
+        </span>
+        <div class="brand-copy">
+          <strong>原文检索</strong>
+          <span>知识库原文命中</span>
+        </div>
       </div>
       <div class="header-right">
-        <router-link to="/chat">
-          <el-button plain icon="ChatDotRound">返回问答</el-button>
+        <router-link to="/chat" class="header-action" aria-label="返回问答">
+          <el-button text icon="ChatDotRound" class="header-button">
+            <span class="action-label">返回问答</span>
+          </el-button>
         </router-link>
+        <span class="header-divider" aria-hidden="true" />
         <UserMenu />
       </div>
     </header>
 
     <main class="main">
-      <section class="query-panel">
-        <el-input
-          v-model="query"
-          type="textarea"
-          :autosize="{ minRows: 2, maxRows: 5 }"
-          resize="none"
-          maxlength="1000"
-          placeholder="输入问题或关键词，例如：EQ-204 的负责人是谁？"
-          aria-label="检索问题"
-          @keydown="onKeydown"
-        />
-        <div class="filters">
-          <div class="filter-item">
-            <span>知识库</span>
-            <el-select v-model="kbId" placeholder="全部知识库" clearable style="width: 180px">
-              <el-option v-for="kb in kbList" :key="kb.id" :label="kb.name" :value="kb.id" />
-            </el-select>
+      <div class="main-inner">
+        <section class="query-panel">
+          <el-input
+            v-model="query"
+            type="textarea"
+            :autosize="{ minRows: 2, maxRows: 5 }"
+            resize="none"
+            maxlength="1000"
+            class="query-input"
+            placeholder="输入问题或关键词，例如：EQ-204 的负责人是谁？"
+            aria-label="检索问题"
+            @keydown="onKeydown"
+          />
+          <div class="filters">
+            <div class="filter-item">
+              <span class="filter-label">知识库</span>
+              <el-select v-model="kbId" placeholder="全部知识库" clearable class="filter-select">
+                <el-option v-for="kb in kbList" :key="kb.id" :label="kb.name" :value="kb.id" />
+              </el-select>
+            </div>
+            <div class="filter-item">
+              <span class="filter-label">文档 ID</span>
+              <el-input
+                v-model="docIdsText"
+                placeholder="可选，多个用逗号分隔"
+                clearable
+                class="filter-input"
+              />
+            </div>
+            <div class="filter-item">
+              <span class="filter-label">返回数量</span>
+              <el-select v-model="limit" class="filter-count">
+                <el-option v-for="n in [2, 3, 4, 5, 10, 20]" :key="n" :label="String(n)" :value="n" />
+              </el-select>
+            </div>
+            <el-button type="primary" icon="Search" :loading="loading" class="search-btn" @click="runSearch">
+              检索
+            </el-button>
           </div>
-          <div class="filter-item">
-            <span>文档 ID</span>
-            <el-input
-              v-model="docIdsText"
-              placeholder="可选，多个用逗号分隔"
-              clearable
-              style="width: 190px"
-            />
-          </div>
-          <div class="filter-item">
-            <span>返回数量</span>
-            <el-select v-model="limit" style="width: 90px">
-              <el-option v-for="n in [2, 3, 4, 5, 10, 20]" :key="n" :label="String(n)" :value="n" />
-            </el-select>
-          </div>
-          <el-button type="primary" icon="Search" :loading="loading" @click="runSearch">检索</el-button>
-        </div>
-        <p class="hint">
-          分数表示检索排序方式（向量相似度 / 重排分数 / 编号补召回），不代表答案可信度；页码只在解析器提供时显示。
-        </p>
-      </section>
+          <p class="hint">
+            分数表示检索排序方式（向量相似度 / 重排分数 / 编号补召回），不代表答案可信度；页码只在解析器提供时显示。
+          </p>
+        </section>
 
-      <section v-loading="loading" class="results">
-        <div v-if="results.length" class="result-summary">
-          共 {{ results.length }} 条原文，当前为{{ rerankEnabled ? ' rerank 重排' : '向量召回 + 编号补召回' }}结果。
-        </div>
-        <div v-for="item in results" :key="item.chunk_id" class="result-card">
-          <div class="result-head">
-            <div class="file">
-              <el-icon><Document /></el-icon>
-              <span class="file-name" :title="item.file_name">{{ item.file_name }}</span>
-            </div>
-            <div class="tags">
-              <el-tag size="small" type="info">{{ scoreText(item) }}</el-tag>
-              <el-tag v-if="item.version !== null" size="small" effect="plain">
-                v{{ item.version }}
-              </el-tag>
-              <el-tag v-if="item.page !== undefined" size="small" effect="plain">
-                第 {{ item.page }} 页
-              </el-tag>
-            </div>
+        <section v-loading="loading" class="results">
+          <div v-if="results.length" class="result-summary">
+            <strong>{{ results.length }}</strong> 条原文 · 当前为{{ rerankEnabled ? ' rerank 重排' : '向量召回 + 编号补召回' }}结果。
           </div>
-          <div v-if="item.section" class="section">{{ item.section }}</div>
-          <div class="content">{{ item.content }}</div>
-          <div v-if="item.duplicate_sources?.length" class="duplicates">
-            另有 {{ item.duplicate_sources.length }} 个完全相同片段：{{ duplicateText(item) }}
+          <div v-for="item in results" :key="item.chunk_id" class="result-card">
+            <div class="result-head">
+              <div class="file">
+                <el-icon><Document /></el-icon>
+                <span class="file-name" :title="item.file_name">{{ item.file_name }}</span>
+              </div>
+              <div class="tags">
+                <el-tag size="small" type="info">{{ scoreText(item) }}</el-tag>
+                <el-tag v-if="item.version !== null" size="small" effect="plain">
+                  v{{ item.version }}
+                </el-tag>
+                <el-tag v-if="item.page !== undefined" size="small" effect="plain">
+                  第 {{ item.page }} 页
+                </el-tag>
+              </div>
+            </div>
+            <div v-if="item.section" class="section">{{ item.section }}</div>
+            <div class="content">{{ item.content }}</div>
+            <div v-if="item.duplicate_sources?.length" class="duplicates">
+              另有 {{ item.duplicate_sources.length }} 个完全相同片段：{{ duplicateText(item) }}
+            </div>
+            <div class="chunk-id">chunk_id：{{ item.chunk_id }}</div>
           </div>
-          <div class="chunk-id">chunk_id：{{ item.chunk_id }}</div>
-        </div>
-        <el-empty
-          v-if="!loading && !results.length"
-          :description="searched ? '没有检索到有效原文' : '输入问题后查看真实检索原文'"
-        />
-      </section>
+          <el-empty
+            v-if="!loading && !results.length"
+            :description="searched ? '没有检索到有效原文' : '输入问题后查看真实检索原文'"
+          />
+        </section>
+      </div>
     </main>
   </div>
 </template>
@@ -183,87 +196,189 @@ onMounted(async () => {
 .search-page {
   display: flex;
   flex-direction: column;
-  height: 100%;
-  background: #f5f7fa;
+  height: 100dvh;
+  background: var(--app-bg);
 }
 
 .header {
-  height: 60px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 24px;
-  background: #fff;
-  border-bottom: 1px solid #ebeef5;
+  gap: 16px;
   flex-shrink: 0;
+  height: 64px;
+  padding: 0 24px;
+  background: var(--app-surface);
+  border-bottom: 1px solid var(--app-border);
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 16px;
+  gap: 10px;
+  min-width: 0;
+}
+
+.brand-mark {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--app-accent);
+  color: #fff;
+}
+
+.brand-copy {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.3;
+  min-width: 0;
+}
+
+.brand-copy strong {
+  font-size: 14px;
   font-weight: 600;
-  color: #409eff;
+  letter-spacing: 0.01em;
+}
+
+.brand-copy span {
+  font-size: 11px;
+  color: var(--app-text-muted);
+  letter-spacing: 0.08em;
 }
 
 .header-right {
   display: flex;
   align-items: center;
-  gap: 20px;
+  gap: 12px;
+}
+
+.header-action {
+  display: inline-flex;
+}
+
+.header-button {
+  height: 34px;
+  padding: 0 10px;
+  color: var(--app-text-secondary);
+  font-size: 13px;
+}
+
+.header-button:hover {
+  color: var(--app-accent);
+  background: var(--app-accent-soft);
+}
+
+.header-divider {
+  width: 1px;
+  height: 20px;
+  background: var(--app-border);
 }
 
 .main {
   flex: 1;
   overflow-y: auto;
-  padding: 20px 8%;
+  padding: clamp(28px, 1.8vw, 44px) clamp(24px, 1.5vw, 48px) clamp(40px, 2.4vw, 64px);
+}
+
+.main-inner {
+  width: 100%;
+  max-width: clamp(960px, 62vw, 1180px);
+  margin: 0 auto;
 }
 
 .query-panel {
-  background: #fff;
-  border: 1px solid #ebeef5;
-  border-radius: 8px;
-  padding: 16px;
+  padding: 20px;
+  border: 1px solid var(--app-border);
+  border-radius: var(--app-radius-lg);
+  background: var(--app-surface);
+  box-shadow: var(--app-shadow-sm);
+}
+
+.query-input :deep(.el-textarea__inner) {
+  padding: 10px 12px;
+  font-size: 14px;
+  line-height: 1.7;
 }
 
 .filters {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 16px;
-  margin-top: 12px;
+  gap: 14px;
+  margin-top: 14px;
 }
 
 .filter-item {
   display: flex;
   align-items: center;
   gap: 8px;
-  color: #606266;
-  font-size: 14px;
+  min-width: 0;
+  color: var(--app-text-muted);
+  font-size: 12.5px;
+}
+
+.filter-label {
+  white-space: nowrap;
+}
+
+.filter-select {
+  width: 180px;
+}
+
+.filter-input {
+  width: 200px;
+}
+
+.filter-count {
+  width: 90px;
+}
+
+.search-btn {
+  margin-left: auto;
+  height: 34px;
+  padding: 0 18px;
 }
 
 .hint {
-  margin: 12px 0 0;
+  margin: 14px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--app-border);
   font-size: 12px;
-  color: #909399;
+  line-height: 1.65;
+  color: var(--app-text-muted);
 }
 
 .results {
-  min-height: 200px;
+  min-height: 220px;
+  margin-top: 20px;
 }
 
 .result-summary {
-  margin: 16px 0 8px;
-  color: #909399;
-  font-size: 13px;
+  margin: 0 0 12px;
+  color: var(--app-text-muted);
+  font-size: 12.5px;
+}
+
+.result-summary strong {
+  color: var(--app-text);
+  font-weight: 600;
 }
 
 .result-card {
-  background: #fff;
-  border: 1px solid #ebeef5;
-  border-radius: 8px;
-  padding: 14px 16px;
   margin-bottom: 12px;
+  padding: 16px 18px;
+  border: 1px solid var(--app-border);
+  border-radius: var(--app-radius-lg);
+  background: var(--app-surface);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.result-card:hover {
+  border-color: var(--app-border-strong);
+  box-shadow: var(--app-shadow-sm);
 }
 
 .result-head {
@@ -276,10 +391,16 @@ onMounted(async () => {
 .file {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   min-width: 0;
+  color: var(--app-text);
+  font-size: 13.5px;
   font-weight: 600;
-  color: #303133;
+}
+
+.file > .el-icon {
+  flex-shrink: 0;
+  color: var(--app-text-muted);
 }
 
 .file-name {
@@ -298,14 +419,15 @@ onMounted(async () => {
 
 .section {
   margin-top: 6px;
-  color: #409eff;
-  font-size: 13px;
+  color: var(--app-accent);
+  font-size: 12.5px;
 }
 
 .content {
   margin-top: 8px;
-  line-height: 1.7;
-  color: #303133;
+  color: var(--app-text-secondary);
+  font-size: 13.5px;
+  line-height: 1.8;
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -313,14 +435,98 @@ onMounted(async () => {
 .duplicates {
   margin-top: 8px;
   font-size: 12px;
-  color: #909399;
+  line-height: 1.6;
+  color: var(--app-text-muted);
   word-break: break-word;
 }
 
 .chunk-id {
-  margin-top: 8px;
-  font-size: 12px;
-  color: #c0c4cc;
-  font-family: Consolas, monospace;
+  margin-top: 10px;
+  font-family: var(--app-font-mono);
+  font-size: 11.5px;
+  color: var(--app-text-faint);
+}
+
+@media (max-width: 760px) {
+  .header {
+    height: 60px;
+    padding: 0 16px;
+  }
+
+  .main {
+    padding: 16px 12px 32px;
+  }
+
+  .query-panel {
+    padding: 16px;
+  }
+
+  .filters {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .filter-item {
+    justify-content: space-between;
+  }
+
+  .filter-select,
+  .filter-input,
+  .filter-count {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+  }
+
+  .search-btn {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .result-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .tags {
+    justify-content: flex-start;
+  }
+}
+
+@media (max-width: 520px) {
+  .brand-copy span {
+    display: none;
+  }
+
+  .header {
+    gap: 8px;
+    padding: 0 12px;
+  }
+
+  .header-right {
+    gap: 6px;
+  }
+
+  .header-button {
+    padding: 0 7px;
+  }
+
+  .action-label {
+    display: none;
+  }
+
+  .header-divider {
+    display: none;
+  }
+
+  .main {
+    padding: 12px 10px 28px;
+  }
+
+  .result-card {
+    padding: 14px;
+  }
 }
 </style>

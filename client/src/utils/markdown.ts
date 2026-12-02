@@ -105,5 +105,9 @@ export function renderMarkdown(content: string): string {
       },
     },
   })
-  return marked.parse(normalizeFencedCode(content), { async: false }) as string
+  const html = marked.parse(normalizeFencedCode(content), { async: false }) as string
+  // 表格单独放进横向滚动容器：窄屏下保持列宽可读，而不是把三列挤成细条。
+  return html
+    .replace(/<table>/g, '<div class="table-scroll"><table>')
+    .replace(/<\/table>/g, '</table></div>')
 }

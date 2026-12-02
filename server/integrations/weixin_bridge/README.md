@@ -33,7 +33,10 @@
 - `transform_tool_result`：把原始 TTS 英文错误替换成中文、用户安全的指令。
 - `transform_llm_output`：最后一道防线。若回复仍夹带 `text_to_speech`/`output_path`/
   `speed`/`instructions` 等内部排障内容，保留其中有用的中文，否则改用固定中文兜底文案；
-  绝不把内部工具错误当成助手内容发给用户。
+  绝不把内部工具错误当成助手内容发给用户。它还会识别“好的，我为您合成语音，请稍等片刻”
+  这类**整条只有进度承诺、没有回答**的最终回复（2026-12-01 22:53 的 final 回复）：有音频时
+  改成附件确认并保留 `MEDIA:`，没有音频时改用中文兜底；正文里同时有诗/答案等实质内容时不会
+  整条替换，避免误删有用回答。
 
 真正的 TTS 根因是 Edge TTS 默认英文音色 `en-US-AriaNeural` 对中文文本返回
 `NoAudioReceived`。Hermes `config.yaml` 已改为 `tts.edge.voice: zh-CN-XiaoxiaoNeural`。
@@ -65,6 +68,164 @@ ASR 转写失败仍保留原有的中性失败标记（`voice message could not 
 
 **激活方式**：`GatewayConfig` 在网关启动时加载，修改 `platforms.weixin.stt_echo_transcripts` 后
 需要重启/重载网关；本仓库不会主动重启。插件 hook 同样在网关重载后生效。
+
+### 微信在线模型隔离（DeepSeek）
+
+网关当前**未启动**；以下改动在下次启动/重载后生效。实现采用 Hermes 原生独立 profile，而不是把默认
+profile 的历史、记忆或 MCP 临时过滤：
+
+- 新 profile `wechat-online` 拥有独立的 `sessions/`、`memories/`、`skills/`、`workspace/` 和
+  `state.db`；`memories/`、`sessions/` 为空，不复制默认 profile 的 `SOUL.md`。Hermes 可能给新
+  profile 补一个**通用内置** SOUL（不含任何默认 profile 的历史/记忆）；`verify` 会区分“内置通用”
+  与“带有本地内容”。
+- 该 profile 的 `mcp_servers` 为空，`platform_toolsets.weixin` 只有 `tts`；在线回合可用普通聊天和
+  用户明确要求的 `text_to_speech`。`stt`/`tts`/`tools` 的非密钥段从默认 profile 原样复制，
+  `tools.tool_search.enabled` 保持 `off`，因此 `text_to_speech` 直接出现在工具列表里，不需要经
+  `tool_call` 代理；即使将来打开代理，插件也会检查包装后的目标，非 TTS 目标一律拒绝。
+- 默认 profile 的 `gateway.profile_routes` 把 `platform: weixin` 路由到 `wechat-online`。共享
+  bot/adapter 仍由默认 profile 持有；在线 profile 只复制 WeChat 授权相关环境变量（原值不变），
+  不复制 `WEIXIN_TOKEN`，不会启动第二个微信轮询器。
+- **入口 hook 的实际归属**：Hermes 的 `pre_gateway_dispatch` 在 ingress 阶段通常仍运行在默认
+  profile 的插件作用域，而不是路由后的在线 profile。因此默认 profile 的桥接插件带
+  `require_online_profile: true` 和 `online_profile: wechat-online`：只有
+  `source.profile == wechat-online` 的事件才走在线入口规则（本地直答、无片段注入、无状态编号）；
+  路由缺失/未命中的 WeChat 事件在默认 profile 本地拒绝（固定中文提示，`skip`，不调用模型）。
+  `gateway` 已判定为 parked/disabled 的显式路由会在入口直接丢弃，不会回退默认 profile。
+- 默认 profile 的 `pre_llm_call` 对未命中在线路由的 WeChat 回合返回 `block`（在推理前终止），
+  对已标记为 routed-online 的发送者返回在线上下文；`pre_tool_call` 对 routed-online 会话仍执行
+  “仅 TTS”白名单，`transform_llm_output` 对未命中在线路由的 WeChat 输出做固定替换。即使 ingress
+  规则被绕过，默认 profile 也不会把 WeChat 回合送进 DeepSeek/MCP/私有历史。
+- 桥接插件在在线 profile 中带 `online_mode: true`。除 TTS 外的所有工具（包括任何
+  `mcp__enterprise_kb__*`）都会被 `pre_tool_call` 拒绝；`pre_gateway_dispatch` 不再调用
+  `_ground_document_follow_up`，也不再向在线回合注入文档片段、文档/任务编号或导入回执原文。
+- **Phase 2（本地直答）**：显式的本地知识库问题、最近 PDF 的后续问题由桥接插件直接调用
+  `/api/integration/search`（同一 `kb_id`，文档后续还会限定 `doc_ids`）和
+  `/api/integration/documents/<id>/excerpts`，在本机拼装**原文摘录**回复，通过 adapter 直接发送
+  并丢弃该事件（`skip`，不进入 agent 回合、不写在线历史）。它不调用任何模型 provider，因此结果、
+  页码/文件名引用、文档回执和该轮对话都不会进入在线历史；下一轮普通聊天也不会带上这些内容。
+  adapter 不可用或发送失败时直接丢弃该消息（默认拒绝），绝不回退到在线模型。检索失败/无结果时
+  同样只发固定中文提示。
+- `allow_online_excerpts` 仅为**保险丝**，默认 `false`；当前没有“把云端摘录发给在线模型”的实现，
+  即使误开也不会注入原文。任何未来的云端片段路径必须同时满足该开关和知识库的显式
+  `allow_online`，不得削弱现有 scope。
+- 在线模式不获取本地模型 lease（`resource_admission: false`），不会占用 Ollama GPU。
+
+安装/验证/回滚（在仓库根目录执行；不会启动网关）：
+
+```powershell
+cd server
+.\.venv\Scripts\python.exe integrations\weixin_bridge\online_profile.py install --home ..\runtime\hermes
+.\.venv\Scripts\python.exe integrations\weixin_bridge\online_profile.py verify  --home ..\runtime\hermes
+# 回滚：移除 route，并把 profile 目录改名为 profiles/.removed-wechat-online-<时间戳>
+.\.venv\Scripts\python.exe integrations\weixin_bridge\online_profile.py uninstall --home ..\runtime\hermes
+```
+
+`install` 会备份 `config.yaml` 为 `config.yaml.bak-online-<时间戳>`；重复执行是幂等的。profile 的
+`.env` 只包含 `DEEPSEEK_API_KEY`、`KB_INTEGRATION_TOKEN`、原样复制的 WeChat 授权变量和
+`WEIXIN_ACCOUNT_ID`（非 secret），并尽量收紧为当前用户可读写；脚本只打印变量名，不打印值。
+`runtime/hermes/` 被 `.gitignore` 忽略，profile 是激活产物，不随提交分发。网关未启动时
+`gateway_state.json` 的 `served_profiles` 仍是旧的 `["default"]`；下次启动会按
+`profiles_to_serve` 重新计算，不要手工改该运行时文件。
+
+Phase 2 的“本地 RAG”目前是**检索 + 原文摘录拼装**（extractive），不调用本地生成模型；这样能保证
+任何 provider 都不会收到原文。若以后要接本地 Ollama 生成，必须另行验证 provider 确为本地且失败
+时默认拒绝，不能复用当前在线 provider。
+
+### 微信文档意图路由（最近文件 / 概览 / 内容）
+
+同一条微信文本或语音转写会先按规则分成四类，再决定本地路径，避免把文件信息或原文交给在线模型：
+
+| 意图 | 示例 | 本地路径 |
+| --- | --- | --- |
+| 最近文件身份/状态 | `刚刚上传的文件你没法知道吗`、`我刚发了哪个文件`、`上传成功了吗` | 只读本会话最近上传映射 + `GET /api/integration/documents/<id>`；**不调用 `/search`，不读 excerpts** |
+| 文档概览 | `总结一下这份简历`、`刚刚上传的内容有啥，简要说明` | 现有本地摘要路径（`/api/integration/summarize`，显式 `kb_id` + `doc_id`） |
+| 具体内容 | `这份简历里有没有 Kubernetes 经验？`、`简历里有哪些项目经历` | 同一文档限定检索/摘要路径；无最近映射时保留显式知识库范围 |
+| 身份/状态 + 内容 | `我刚发的文件上传成功了吗？里面写了什么` | 先给本机确认的文件名/状态，再走内容路径，两问都答 |
+| 第一人称个人问题 | `我的项目经历`、`我做过哪些项目`、`我的学历是什么` | 本地单次有界检索（`/api/integration/search`，配置的 `kb_id`，即 MCP `knowledge_search` 的底层接口）；命中直接回复原文摘录，未命中/故障只回本地固定提示 |
+
+- 身份/状态只使用**同一 chat** 的持久映射（`recent_documents.json`）和服务端重新授权的文档元数据；
+  回复只含文件名与状态，不含 `doc_id`、`kb_id`、`task_id`。
+- 没有最近映射时，身份/状态问题直接本地说明“没有可确认的上传记录”，不会去云端猜文件。
+- 只有文档指代、没有明确问身份还是内容的消息（如 `刚才那个文件呢`）在本地请求澄清，不读取或发送
+  文件元数据。`这个文档怎么删除` 这类操作问题不算文档意图，仍走普通聊天/操作路径。
+- 在线隔离路径下，文本消息在 `pre_gateway_dispatch` 直接本地回复并丢弃事件；语音在 STT 后由
+  `pre_llm_call` 用转写文本走同一套判断，命中时 `block` 在线推理，因此在线 provider 收不到文件名、
+  编号或原文。非在线/本地模型路径仍用原有的有界 grounding 注入，不调用在线 provider。
+- 显式知识库问题仍走现有 `local_kb_intent` 路径，`kb_id` 只来自桥接配置，不能由文本扩大范围。
+- 第一人称个人问题（`我的项目经历` 等）复用 MCP `knowledge_search` 背后的同一授权检索接口
+  `/api/integration/search`，但在线 profile **仍不注册任何 MCP server**；只使用配置的 `kb_id`，
+  跨 KB 证据被丢弃。与普通自动探测不同，这条路径只返回本地原文摘录（不调用生成模型），在无结果
+  或服务故障时只发本地固定提示（`_PERSONAL_KB_NO_MATCH` / `_PERSONAL_KB_UNAVAILABLE`），绝不把
+  问题交给云端模型编造个人项目、公司或学历。既有的同会话文档问题仍先走 `doc_id` 限定路径；
+  `我的简历里有哪些项目` 这类带文档范围的问法不会被这条路径抢走。
+- 激活后可在桥接日志看到仅含元数据的 `weixin-online: personal local route selected|result
+  status=... chars=... evidence=...`；没有 `selected` 行表示意图门未命中。
+
+**激活**：只复制/刷新桥接插件文件（`bridge.py`、`followup.py`、`online_guard.py` 等）到现有 profile
+并重载/重启 Hermes 网关；本改动不需要数据库迁移、不需要改在线 profile 的 `config.yaml`，也不需要
+新增环境变量。网关未启动时不会自动生效。
+
+验证（不连接真实微信/网关/模型）：
+
+```powershell
+cd server
+.\.venv\Scripts\python.exe -m unittest integrations.weixin_bridge.tests.test_followup -v
+.\.venv\Scripts\python.exe -m unittest integrations.weixin_bridge.tests.test_online_guard -v
+.\.venv\Scripts\python.exe -m unittest integrations.weixin_bridge.tests.test_auto_probe -v
+.\.venv\Scripts\python.exe -m unittest integrations.weixin_bridge.tests.test_personal_local -v
+```
+
+### 微信持久偏好（T22）
+
+显式、有界、可删除的微信偏好保存在**项目 MySQL**，不写 Hermes profile 的 `memories/`，也不保存
+聊天原文、附件、文档片段或旧 profile 历史。T22 不改变在线 profile 的模型配置：继续使用现有的
+`deepseek-flash`（或客户已显式配置的 model/profile）；只有显式传 `--model` 或设置
+`online_model` 才覆盖。
+
+支持且仅支持三个键：
+
+| 键 | 值 | 示例命令 |
+| --- | --- | --- |
+| `name` | 1–40 个文字/数字/空格/`.·-_'’` | `记住我叫张三`、`更新我的名字为李四` |
+| `reply_language` | `zh/en/ja/ko/fr/de/es` 及常见中文/英文名称 | `记住用英文回复`、`更新回复语言为日语` |
+| `reply_format` | `plain/markdown/concise/detailed/bullet` | `记住用 Markdown 格式回复` |
+
+复合示例：`please remember my name is Lin, I do frontend, call me brother` 只保存名字 `Lin`；
+“I do frontend”和额外称呼 `brother` 不会保存，本地回复会明确列出未保存部分，不会声称已保存。
+
+其他命令：`查看我的偏好`、`我叫什么`、`以后叫我张三`、`忘记我的名字`、
+`别再叫我张三了`、`忘记所有偏好`。`记住/更新/查看/忘记` 以及自然的 `以后叫我…` 由桥接插件在
+**本机**完成并直接回复，不进入任何模型回合；复合命令只保存允许的键，无法保存的部分（例如职业、
+额外称呼）在本地说明，绝不回退到在线模型。语音消息在 STT 转写后由 `pre_llm_call` 用转写文本
+拦截同样的命令，音频路径和转写原文不进入身份或数据库。大模型只能被动收到“本轮显式注入的偏好
+数据”，不能决定身份，也不能把偏好写进别处。
+
+隔离规则：
+- 集成安装在服务端由 token 对应的 `client_name` + 绑定账号固定；请求体里的
+  `user_id`/`username`/`client_name` 一律忽略。
+- 发送者/会话/WeChat bot 账号只来自可信 Hermes 网关（`source.user_id`/`chat_id`/`chat_type`
+  和 `WEIXIN_ACCOUNT_ID`），不从用户文本或模型输出读取；模型不能指定另一个身份。
+- 同一发送者的 DM 与群、不同群、不同 WeChat bot 账号之间互相隔离；数据库只保存这些维度的
+  SHA-256 `subject_key`，不保存微信身份明文。
+
+启用步骤（不需要本仓库重启网关或执行线上迁移）：
+
+1. 在客户 MySQL 执行
+   [`20261209_t22_wechat_preference_up.sql`](../../sql/migrations/20261209_t22_wechat_preference_up.sql)；
+   全新安装直接执行 [`init.sql`](../../sql/init.sql) 即自带该表。
+2. 给微信桥接使用的集成凭据 `permissions` 增加 `memory`。该权限只开放偏好 CRUD，不授予
+   知识库、文档、检索或问答能力。
+3. 只复制/刷新桥接插件文件（`bridge.py`、`memory.py`、`online_guard.py` 等）到现有 profile；
+   **不要**为了 T22 重写在线 profile 的 `config.yaml`，也不要重置它的 `sessions/`/`memories/`。
+   只有客户明确要换模型时才用 `--model` 或 `--force-config`。
+4. 重启 Hermes 网关后验收。完整命令见
+   [T22 安装与验收](../../../docs/T22-微信持久偏好-安装与验收.md)。
+
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `KB_BRIDGE_MEMORY_ENABLED` | `1`（桥接启用时） | 显式偏好命令与在线偏好注入总开关 |
+| `KB_BRIDGE_MEMORY_TIMEOUT_SECONDS` | `5` | 偏好 API 单次请求超时 |
+| `KB_BRIDGE_MEMORY_CONTEXT_TTL_SECONDS` | `15` | 在线注入块的短缓存；本地命令后立即失效 |
 
 ## 安装
 
@@ -111,6 +272,10 @@ KB_BRIDGE_MAX_ATTACHMENTS=20
 KB_BRIDGE_OCR_TIMEOUT_SECONDS=180
 KB_BRIDGE_OCR_POLL_SECONDS=1
 KB_BRIDGE_OCR_MESSAGE_LIMIT=2000
+# 显式持久偏好（T22）；不需要时置 0
+KB_BRIDGE_MEMORY_ENABLED=1
+KB_BRIDGE_MEMORY_TIMEOUT_SECONDS=5
+KB_BRIDGE_MEMORY_CONTEXT_TTL_SECONDS=15
 ```
 
 | 变量 | 默认 | 说明 |
@@ -128,6 +293,10 @@ KB_BRIDGE_OCR_MESSAGE_LIMIT=2000
 | `KB_BRIDGE_OCR_TIMEOUT_SECONDS` | `180` | 等待图片 OCR 完成的超时（秒），超时按“识别失败”回复 |
 | `KB_BRIDGE_OCR_POLL_SECONDS` | `1` | 等待图片 OCR 时的轮询间隔（秒） |
 | `KB_BRIDGE_OCR_MESSAGE_LIMIT` | `2000` | 每条 OCR 回复消息的最大字符数（与 Weixin 上限一致） |
+| `KB_BRIDGE_MEMORY_ENABLED` | `1` | 显式偏好命令与在线偏好注入；关闭后命令只回固定提示 |
+| `KB_BRIDGE_MEMORY_TIMEOUT_SECONDS` | `5` | 偏好 API 单次请求超时（秒） |
+| `KB_BRIDGE_MEMORY_CONTEXT_TTL_SECONDS` | `15` | 在线注入块的短缓存 TTL；本地命令后立即失效 |
+| `KB_BRIDGE_ACCOUNT_ID` | 空（回退 `WEIXIN_ACCOUNT_ID`） | WeChat bot 账号命名空间；只用于偏好隔离，不是 secret |
 
 非敏感设置也可写进 `config.yaml` 的 `plugins.entries.enterprise-kb-weixin-bridge.settings`（优先级高于环境变量），
 但 token 只放 `.env`。
@@ -185,8 +354,26 @@ cd server
 .\.venv\Scripts\python.exe -m unittest integrations.weixin_bridge.tests.test_bridge -v
 .\.venv\Scripts\python.exe -m unittest integrations.weixin_bridge.tests.test_bridge_ocr -v
 .\.venv\Scripts\python.exe -m unittest integrations.weixin_bridge.tests.test_tts_guard -v
+.\.venv\Scripts\python.exe -m unittest integrations.weixin_bridge.tests.test_online_guard -v
+.\.venv\Scripts\python.exe -m unittest integrations.weixin_bridge.tests.test_memory -v
 # 或
 .\.venv\Scripts\python.exe -m unittest discover -s integrations\weixin_bridge\tests -v
+
+# 用真实 Hermes 解释器从出站 payload 验证在线 profile（loopback 假 provider；不连接网关/微信/真实模型）
+$py = '<Hermes 安装目录>\installs\<id>\environments\<id>\venv\Scripts\python.exe'
+$env:PYTHONPATH = '<仓库>\runtime\hermes\hermes-agent'
+cd server
+& $py integrations\weixin_bridge\tests\online_route_probe.py `
+  --home ..\runtime\hermes
+& $py integrations\weixin_bridge\tests\online_payload_probe.py `
+  --online-home ..\runtime\hermes\profiles\wechat-online
+$env:HERMES_DISABLE_LAZY_INSTALLS = '1'
+& $py integrations\weixin_bridge\tests\gateway_dispatch_probe.py
+
+`gateway_dispatch_probe.py` 使用真实 `GatewayRunner._handle_message`、multiplex profile 路由、
+session authority 与 provenance；平台 adapter、agent、STT 和 KB 客户端均为合成替身。它验证：
+两轮普通聊天落在同一 `agent:wechat-online:` 会话；带 caption 的文档、语音转写后的本地知识库问题
+都由桥接直接回复且不调用 agent；路由缺失时默认 profile 本地拒绝；parked/disabled 路由在入口丢弃。
 
 # Hermes 侧语音回显策略（需要能 import gateway 的 Hermes 解释器；不连接网关）
 cd ..\runtime\hermes\hermes-agent

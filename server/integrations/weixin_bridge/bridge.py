@@ -56,12 +56,22 @@ import urllib.request
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Optional
 
 # Relative import works inside the Hermes plugin package; the absolute fallback keeps the
 # standalone unit tests (which add this directory to sys.path) importable as ``bridge``.
 try:  # pragma: no cover - standalone import path
-    from .followup import RecentDocumentStore, document_follow_up, resolve_follow_up
+    from . import memory as memory_module
+    from .followup import (
+        DOC_NO_MATCH_MESSAGE,
+        RecentDocumentStore,
+        classify_document_intent,
+        classify_document_intent_with_model,
+        document_follow_up,
+        references_current_document,
+        resolve_follow_up,
+    )
     from .ocr_response import (
         DEFAULT_MESSAGE_LIMIT,
         DEFAULT_OCR_TIMEOUT_SECONDS,
@@ -71,10 +81,33 @@ try:  # pragma: no cover - standalone import path
         run_ocr_response,
         split_bounded,
     )
+    from .online_guard import (
+        auto_probe_intent,
+        check_tool_call,
+        filter_evidence,
+        format_local_hits,
+        format_local_summary,
+        has_reliable_evidence,
+        is_online,
+        local_kb_intent,
+        online_attachment_receipt,
+        online_context,
+        personal_question_intent,
+        sanitize_online_reply,
+    )
     from .reply_guard import register_reply_guard
     from .tts_guard import register_tts_guard
 except ImportError:  # pragma: no cover - package import path
-    from followup import RecentDocumentStore, document_follow_up, resolve_follow_up
+    import memory as memory_module
+    from followup import (
+        DOC_NO_MATCH_MESSAGE,
+        RecentDocumentStore,
+        classify_document_intent,
+        classify_document_intent_with_model,
+        document_follow_up,
+        references_current_document,
+        resolve_follow_up,
+    )
     from ocr_response import (
         DEFAULT_MESSAGE_LIMIT,
         DEFAULT_OCR_TIMEOUT_SECONDS,
@@ -84,14 +117,32 @@ except ImportError:  # pragma: no cover - package import path
         run_ocr_response,
         split_bounded,
     )
+    from online_guard import (
+        auto_probe_intent,
+        check_tool_call,
+        filter_evidence,
+        format_local_hits,
+        format_local_summary,
+        has_reliable_evidence,
+        is_online,
+        local_kb_intent,
+        online_attachment_receipt,
+        online_context,
+        personal_question_intent,
+        sanitize_online_reply,
+    )
     from reply_guard import register_reply_guard
     from tts_guard import register_tts_guard
 
 logger = logging.getLogger(__name__)
 
+ONLINE_PROFILE_MARKER = ".weixin-online-profile"
 DEFAULT_BASE_URL = "http://127.0.0.1:5000"
 DEFAULT_SOURCE = "hermes-weixin"
 DEFAULT_TIMEOUT_SECONDS = 30.0
+DEFAULT_SUMMARY_TIMEOUT_SECONDS = 60.0
+# A routing probe must not stall a turn for a minute; the backend model timeout is 20s.
+INTENT_TIMEOUT_SECONDS = 25.0
 DEFAULT_MAX_ATTACHMENTS = 20
 DEDUP_TTL_SECONDS = 300.0
 
@@ -121,6 +172,8 @@ _CACHE_PREFIX_RE = re.compile(r"^(?:doc|img)_[0-9a-f]{12}_")
 _INVALID_NAME_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f]')
 _SPACE_RE = re.compile(r"\s+")
 MAX_UPLOAD_NAME_CHARS = 120
+# Matches the backend's bounded intent payload; the model never sees more than this.
+MAX_INTENT_TEXT_CHARS = 500
 
 # WeChat-only resource admission copy. These are intentionally truthful, not a model answer.
 RESOURCE_PROCESSING_MESSAGE = "文档正在处理中（{progress}），请稍后再问。"
@@ -133,6 +186,10 @@ _DOC_KEYWORDS = (
 _RESOURCE_BUSY_CODES = frozenset({
     "resource_busy", "resource_timeout", "resource_queue_full",
 })
+ONLINE_PROFILE_UNAVAILABLE = (
+    "微信在线隔离会话不可用（profile 缺失或未启用），本次消息没有发送到在线模型。"
+    "请联系管理员恢复 wechat-online 后重试。"
+)
 
 
 class BridgeError(RuntimeError):
@@ -195,6 +252,9 @@ class Settings:
     timeout_seconds: float
     max_attachments: int
     mcp_namespace: str = "enterprise_kb"
+    # Trusted WeChat bot account id copied from the gateway environment, used only
+    # to namespace persistent preferences.  It is never read from model output.
+    account_id: str = ""
     ocr_timeout_seconds: float = DEFAULT_OCR_TIMEOUT_SECONDS
     ocr_poll_seconds: float = DEFAULT_POLL_INTERVAL_SECONDS
     ocr_message_limit: int = DEFAULT_MESSAGE_LIMIT
@@ -204,6 +264,23 @@ class Settings:
     resource_poll_seconds: float = 1.0
     resource_model_wait_seconds: float = 20.0
     resource_lease_ttl_seconds: float = 300.0
+    # Online split: this plugin instance runs inside the isolated cloud profile.
+    # No KB tool, no excerpt injection, local KB questions get a direct reply.
+    online_mode: bool = False
+    # Default profile policy: WeChat must run in the isolated online profile.
+    # If that profile is missing/unserved, refuse locally; never fall through to
+    # the default profile's DeepSeek/MCP/history.
+    require_online_profile: bool = False
+    online_profile: str = ""
+    # Tripwire only.  Cloud excerpts are not implemented; True still never injects
+    # a grounding block and documents must carry an explicit per-KB allow_online.
+    allow_online_excerpts: bool = False
+    # T22 explicit persistent preferences: local commands + a bounded online prompt
+    # block.  No raw chat/attachment/history content is ever sent to this path.
+    memory_enabled: bool = True
+    memory_timeout_seconds: float = 5.0
+    memory_context_ttl_seconds: float = 15.0
+    summary_timeout_seconds: float = DEFAULT_SUMMARY_TIMEOUT_SECONDS
 
     @property
     def configured(self) -> bool:
@@ -227,6 +304,70 @@ def _read_secret(name: str, default: str = "") -> str:
     except UnscopedSecretError:
         value = os.environ.get(name)
     return (value or default or "").strip()
+
+
+_ROUTED_ONLINE_TTL_SECONDS = 3600.0
+_ROUTED_ONLINE: dict[str, float] = {}
+_ROUTED_ONLINE_LOCK = threading.Lock()
+
+
+def _source_profile(event: Any) -> str:
+    source = getattr(event, "source", None)
+    return str(getattr(source, "profile", "") or "").strip()
+
+
+def _routed_to_online(event: Any, settings: Settings) -> bool:
+    """True only when the gateway stamped this event for the configured online profile."""
+    source = getattr(event, "source", None)
+    if getattr(source, "profile_route_rejected", False):
+        return False
+    expected = str(settings.online_profile or "").strip()
+    return bool(expected) and _source_profile(event) == expected
+
+
+def _remember_routed_online(event: Any) -> None:
+    source = getattr(event, "source", None)
+    now = time.monotonic()
+    with _ROUTED_ONLINE_LOCK:
+        for expired in [key for key, seen in _ROUTED_ONLINE.items()
+                        if now - seen > _ROUTED_ONLINE_TTL_SECONDS]:
+            _ROUTED_ONLINE.pop(expired, None)
+        for key in (getattr(source, "user_id", ""), getattr(source, "chat_id", "")):
+            if key:
+                _ROUTED_ONLINE[str(key)] = now
+
+
+def _is_routed_online_sender(sender_id: str) -> bool:
+    sender = str(sender_id or "").strip()
+    if not sender:
+        return False
+    now = time.monotonic()
+    with _ROUTED_ONLINE_LOCK:
+        seen = _ROUTED_ONLINE.get(sender)
+        return seen is not None and now - seen <= _ROUTED_ONLINE_TTL_SECONDS
+
+
+def _is_routed_online_session(session_id: str) -> bool:
+    """Best-effort session check for output hooks that do not receive the sender."""
+    session = str(session_id or "")
+    if not session:
+        return False
+    now = time.monotonic()
+    with _ROUTED_ONLINE_LOCK:
+        return any(
+            key and key in session and now - seen <= _ROUTED_ONLINE_TTL_SECONDS
+            for key, seen in _ROUTED_ONLINE.items())
+
+
+def _profile_marker_online() -> bool:
+    """Marker file in the active profile home: authoritative even if a setting is lost."""
+    home = os.environ.get("HERMES_HOME", "")
+    try:
+        from hermes_constants import get_hermes_home
+        home = str(get_hermes_home() or home)
+    except Exception:  # noqa: BLE001 - standalone tests / no Hermes import
+        pass
+    return bool(home) and (Path(home) / ONLINE_PROFILE_MARKER).is_file()
 
 
 def _coerce_bool(value: Any, default: bool = False) -> bool:
@@ -290,6 +431,18 @@ def load_settings(ctx: Any = None) -> Settings:
     base_url = str(_setting(ctx, "base_url", "KB_API_BASE_URL", DEFAULT_BASE_URL, str) or "").strip() \
         or DEFAULT_BASE_URL
     token = _read_secret("KB_INTEGRATION_TOKEN")
+    online_mode = _coerce_bool(
+        _setting(ctx, "online_mode", "KB_BRIDGE_ONLINE_MODE", False, str), default=False)
+    online_mode = online_mode or _profile_marker_online()
+    require_online_profile = _coerce_bool(
+        _setting(ctx, "require_online_profile", "KB_BRIDGE_REQUIRE_ONLINE_PROFILE",
+                 False, str), default=False)
+    online_profile = str(
+        _setting(ctx, "online_profile", "KB_BRIDGE_ONLINE_PROFILE", "", str) or "").strip()
+    account_id = str(
+        _setting(ctx, "account_id", "KB_BRIDGE_ACCOUNT_ID", "", str) or "").strip()
+    if not account_id:
+        account_id = (os.environ.get("WEIXIN_ACCOUNT_ID") or "").strip()
     return Settings(
         enabled=enabled,
         token=token,
@@ -301,9 +454,13 @@ def load_settings(ctx: Any = None) -> Settings:
         notify=_coerce_bool(_setting(ctx, "notify", "KB_BRIDGE_NOTIFY", True, str), default=True),
         mcp_namespace=re.sub(r"[^a-zA-Z0-9_]", "_", _setting(
             ctx, "mcp_namespace", "KB_BRIDGE_MCP_NAMESPACE", "enterprise_kb", str)),
+        account_id=account_id,
         timeout_seconds=_coerce_float(
             _setting(ctx, "timeout_seconds", "KB_BRIDGE_TIMEOUT_SECONDS", DEFAULT_TIMEOUT_SECONDS, float),
             DEFAULT_TIMEOUT_SECONDS),
+        summary_timeout_seconds=_coerce_float(
+            _setting(ctx, "summary_timeout_seconds", "KB_BRIDGE_SUMMARY_TIMEOUT_SECONDS",
+                     DEFAULT_SUMMARY_TIMEOUT_SECONDS, float), DEFAULT_SUMMARY_TIMEOUT_SECONDS),
         max_attachments=max(1, _coerce_int(
             _setting(ctx, "max_attachments", "KB_BRIDGE_MAX_ATTACHMENTS", DEFAULT_MAX_ATTACHMENTS, int),
             DEFAULT_MAX_ATTACHMENTS)),
@@ -338,6 +495,21 @@ def load_settings(ctx: Any = None) -> Settings:
         resource_lease_ttl_seconds=_coerce_float(
             _setting(ctx, "resource_lease_ttl_seconds",
                      "KB_BRIDGE_RESOURCE_LEASE_TTL_SECONDS", 300.0, float), 300.0),
+        online_mode=online_mode,
+        require_online_profile=require_online_profile,
+        online_profile=online_profile,
+        allow_online_excerpts=_coerce_bool(
+            _setting(ctx, "allow_online_excerpts", "KB_BRIDGE_ALLOW_ONLINE_EXCERPTS",
+                     False, str), default=False),
+        memory_enabled=_coerce_bool(
+            _setting(ctx, "memory_enabled", "KB_BRIDGE_MEMORY_ENABLED", True, str),
+            default=True),
+        memory_timeout_seconds=_coerce_float(
+            _setting(ctx, "memory_timeout_seconds", "KB_BRIDGE_MEMORY_TIMEOUT_SECONDS",
+                     5.0, float), 5.0),
+        memory_context_ttl_seconds=_coerce_float(
+            _setting(ctx, "memory_context_ttl_seconds",
+                     "KB_BRIDGE_MEMORY_CONTEXT_TTL_SECONDS", 15.0, float), 15.0),
     )
 
 
@@ -525,9 +697,12 @@ class IntegrationClient:
         self.base_url = settings.base_url
         self.token = settings.token
         self.timeout = settings.timeout_seconds
+        self.memory_timeout = settings.memory_timeout_seconds
+        self.summary_timeout = settings.summary_timeout_seconds
 
     def _request(self, method: str, path: str, *, body: Optional[bytes] = None,
-                 content_type: Optional[str] = None) -> dict:
+                 content_type: Optional[str] = None,
+                 timeout: Optional[float] = None) -> dict:
         if not self.token:
             raise BridgeError("integration token is not configured", "missing_token")
         headers = {"Accept": "application/json"}
@@ -537,7 +712,7 @@ class IntegrationClient:
             headers["Content-Type"] = content_type
         request = urllib.request.Request(self.base_url + path, data=body, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            with urllib.request.urlopen(request, timeout=timeout or self.timeout) as response:
                 payload = json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             payload = self._read_error(exc)
@@ -612,6 +787,56 @@ class IntegrationClient:
             "POST", "/api/integration/search", body=body,
             content_type="application/json")
 
+    def search_kb(self, kb_id: int, query: str, limit: int = 4) -> dict:
+        """Search the authorized knowledge base locally (no model/provider call)."""
+        body = json.dumps({
+            "query": str(query or "")[:1000],
+            "kb_id": int(kb_id),
+            "limit": max(1, min(8, int(limit))),
+        }, ensure_ascii=False).encode("utf-8")
+        return self._request(
+            "POST", "/api/integration/search", body=body,
+            content_type="application/json")
+
+    def summarize(self, kb_id: int, question: str, *, doc_id: Optional[int] = None,
+                  display_name: str = "", auto_probe: bool = False) -> dict:
+        """Ask the local backend for a bounded summary.
+
+        ``display_name`` is request-scoped metadata from the current upload; the
+        backend only uses it as a display label and re-checks document scope.
+        ``auto_probe`` makes the backend skip even retrieval while the shared GPU
+        lease is busy, so an automatic probe cannot queue extra work.
+        """
+        fields = {"question": question[:1000], "kb_id": int(kb_id)}
+        if doc_id is not None:
+            fields["doc_id"] = int(doc_id)
+        if display_name:
+            fields["display_name"] = str(display_name)[:120]
+        if auto_probe:
+            fields["auto_probe"] = True
+        return self._request(
+            "POST", "/api/integration/summarize",
+            body=json.dumps(fields, ensure_ascii=False).encode("utf-8"),
+            content_type="application/json", timeout=self.summary_timeout,
+        )
+
+    def document_intent(self, text: str, has_recent_upload: bool) -> dict:
+        """Classify one turn on the backend's local-model boundary.
+
+        Only the current utterance and a boolean leave the bridge.  No file name,
+        document/knowledge-base id, excerpt, chat id or sender identity is sent.
+        """
+        fields = {
+            "text": str(text or "")[:MAX_INTENT_TEXT_CHARS],
+            "has_recent_upload": bool(has_recent_upload),
+        }
+        return self._request(
+            "POST", "/api/integration/document-intent",
+            body=json.dumps(fields, ensure_ascii=False).encode("utf-8"),
+            content_type="application/json",
+            timeout=min(self.summary_timeout, INTENT_TIMEOUT_SECONDS),
+        )
+
     def get_document_excerpts(self, doc_id: int, limit: int = 4) -> dict:
         """Read bounded excerpts from one authorized document's active version.
 
@@ -650,6 +875,38 @@ class IntegrationClient:
         return self._request(
             "POST", "/api/integration/resources/release", body=body,
             content_type="application/json")
+
+    def _post_memory(self, path: str, payload: dict) -> dict:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        return self._request(
+            "POST", path, body=body, content_type="application/json",
+            timeout=self.memory_timeout)
+
+    def memory_list(self, identity: dict) -> dict:
+        """Read only this trusted sender's allowlisted preferences."""
+        return self._post_memory(
+            "/api/integration/memory/list", {"identity": dict(identity or {})})
+
+    def memory_remember(self, identity: dict, key: str, value: str) -> dict:
+        """Create or overwrite one allowlisted preference."""
+        return self._post_memory("/api/integration/memory/remember", {
+            "identity": dict(identity or {}),
+            "preference": {"key": key, "value": value},
+        })
+
+    def memory_update(self, identity: dict, key: str, value: str) -> dict:
+        """Update an existing allowlisted preference."""
+        return self._post_memory("/api/integration/memory/update", {
+            "identity": dict(identity or {}),
+            "preference": {"key": key, "value": value},
+        })
+
+    def memory_forget(self, identity: dict, key: Optional[str] = None) -> dict:
+        """Delete one preference, or all of this subject's preferences when key is None."""
+        return self._post_memory("/api/integration/memory/forget", {
+            "identity": dict(identity or {}),
+            "key": key,
+        })
 
 
 def _message_id(event: Any) -> str:
@@ -983,6 +1240,480 @@ async def _admit_text_event(event: Any, settings: Settings, pending_receipts: di
         resource_queue.leave()
 
 
+_LOCAL_KB_NO_MATCH = "本地知识库里没有检索到与这个问题相关的内容。"
+_LOCAL_KB_UNAVAILABLE = (
+    "本地知识库暂时不可用，本次问题没有发送到线上模型。请稍后再问，"
+    "或改用普通聊天（不涉及本地资料）。"
+)
+# First-person questions ("我的项目经历") are personal data.  On a local miss the
+# bridge must not hand them to the cloud model, which would invent plausible
+# projects; it says so and asks for the source document instead.
+_PERSONAL_KB_NO_MATCH = (
+    "本地知识库里没有检索到与你这个问题相关的个人资料。"
+    "为了不凭空编造你的个人经历，我不会把这个问题交给线上模型猜测；"
+    "请先把相关简历或材料发到这个聊天，或补充更具体的范围后再问。"
+)
+_PERSONAL_KB_UNAVAILABLE = (
+    "本地知识库暂时不可用。为了不凭空编造你的个人资料，本次问题没有发送到线上模型；"
+    "请稍后再问。"
+)
+_GROUNDING_NAME_RE = re.compile(r"【本聊天最近上传的文档】《(.+?)》")
+_GROUNDING_BLOCK_RE = re.compile(
+    r"〔片段\d+([^〕]*)〕\s*\n(.*?)(?=\n〔片段\d+|\n\n【|\Z)", re.DOTALL)
+
+
+def _grounded_to_local_reply(grounded: str) -> str:
+    """Turn a bridge grounding block into a user-facing local excerpt reply.
+
+    The bridge already receives only same-document, backend-authorized excerpts.  This
+    rendering keeps the file/page label and source text, and never includes doc_id,
+    kb_id, chunk ids or the model instructions.
+    """
+    value = str(grounded or "")
+    # The bridge's grounding block ends with model instructions; a direct user
+    # reply must contain only the source excerpt, never the prompt rules.
+    value = re.split(r"\n{2,}(?:回答要求：|【用户问题】)", value, maxsplit=1)[0]
+    name_match = _GROUNDING_NAME_RE.search(value)
+    name = name_match.group(1).strip() if name_match else ""
+    # The grounding header uses this placeholder when no readable name exists.
+    if name == "该文档":
+        name = ""
+    hits: list[dict] = []
+    for label, content in _GROUNDING_BLOCK_RE.findall(value):
+        body = " ".join(str(content or "").split()).strip()
+        if not body:
+            continue
+        hits.append({
+            "file_name": name,
+            "section": " ".join(str(label or "").split()).strip(),
+            "content": body,
+        })
+    return format_local_hits(hits, display_name=name)
+
+
+def _local_reply(text: str) -> Optional[dict]:
+    """A bridge-owned answer; the caller delivers it directly and drops the event."""
+    reply = str(text or "").strip()
+    return {"action": "reply_local", "text": reply} if reply else None
+
+
+def _with_local_status(status_text: str, body: str,
+                       limit: int = DEFAULT_MESSAGE_LIMIT) -> str:
+    """Combine a confirmed identity/status line with a local content answer."""
+    status = str(status_text or "").strip()
+    value = str(body or "").strip()
+    if status and value:
+        room = max(0, int(limit) - len(status) - 2)
+        if len(value) > room:
+            value = value[:room].rstrip()
+        return f"{status}\n\n{value}" if value else status
+    return status or value
+
+
+def _classify_turn_intent(client: Any, event: Any, text: str,
+                          base: Any = None) -> Any:
+    """Model-first document intent; only the utterance + upload boolean leave the bridge.
+
+    The backend's local-model boundary returns a bounded five-boolean object.  Any
+    missing/error/non-ok response is handled inside ``classify_document_intent_with_model``
+    as a conservative deterministic identity/clarification, never as an excerpt route.
+    """
+    method = getattr(client, "document_intent", None)
+    if not callable(method):
+        # Custom/legacy callers without the model boundary keep the deterministic route.
+        return base if base is not None else classify_document_intent(text)
+
+    def classify(value: str, has_recent_upload: bool) -> Any:
+        payload = method(value, has_recent_upload)
+        if not isinstance(payload, dict) or payload.get("status") != "ok":
+            return None
+        return payload.get("intent")
+
+    try:
+        has_recent = _RECENT_DOCS.meta(_chat_id(event)) is not None
+    except Exception as exc:  # noqa: BLE001 - an unreadable state file is not a document
+        logger.warning("weixin-followup: recent-upload probe failed: %s",
+                       type(exc).__name__)
+        has_recent = False
+    return classify_document_intent_with_model(
+        text, has_recent, classify, base=base)
+
+
+def _scoped_evidence(rows: Any, *, kb_id: int,
+                     doc_id: Optional[int] = None) -> list[dict]:
+    """Keep only body evidence from the configured KB and, if given, one document.
+
+    The backend re-authorizes every read, but the bridge still refuses a payload
+    whose row names another KB/document.  Missing ownership fields are tolerated
+    for older test doubles; an explicitly different value is never used.
+    """
+    if not isinstance(rows, list):
+        return []
+    scoped: list[dict] = []
+    for row in filter_evidence(rows):
+        raw_kb = row.get("kb_id")
+        if raw_kb not in (None, "") and str(raw_kb) != str(kb_id):
+            continue
+        if doc_id is not None:
+            raw_doc = row.get("doc_id")
+            if raw_doc in (None, "") or str(raw_doc) != str(doc_id):
+                continue
+        scoped.append(row)
+    return scoped
+
+
+def _log_probe(kind: str, stage: str, text: str, *, status: str = "",
+               evidence: int = 0) -> None:
+    """Metadata-only local-route log; never the query, excerpt, file name or id.
+
+    The bridge cannot tell "no route" from "route but no answer" afterwards unless
+    the route itself leaves a marker.  These fields are enough for activation and
+    support: a missing ``selected`` line means the intent gate stayed closed, while
+    ``status=no_match``/``busy``/``unavailable`` shows what the local route did.
+    """
+    logger.info(
+        "weixin-online: %s %s status=%s chars=%d evidence=%d",
+        kind, stage, status or "-", len(text or ""), int(evidence))
+
+
+def _probe_local(client: Any, settings: Settings,
+                 text: str) -> tuple[Optional[dict], str]:
+    """One bounded local retrieval probe; return ``(local reply, terminal status)``.
+
+    The single ``summarize`` call *is* the probe: the backend checks the shared GPU
+    lease before any retrieval, so a busy machine adds no work.  A local reply is
+    emitted only when the returned rows contain reliable body evidence (not
+    TOC/headings), so there is no second retrieval and no generated answer without
+    local source rows.
+    """
+    _log_probe("auto probe", "selected", text)
+    try:
+        payload = client.summarize(settings.kb_id, text, auto_probe=True)
+    except Exception as exc:  # noqa: BLE001 - a probe outage is not permission to leak
+        logger.warning("weixin-online: auto probe failed: %s", type(exc).__name__)
+        return None, "error"
+    if not isinstance(payload, dict):
+        _log_probe("auto probe", "result", text, status="invalid")
+        return None, "invalid"
+    status = str(payload.get("status") or "")
+    if status in {"busy", "no_match"}:
+        _log_probe("auto probe", "result", text, status=status)
+        return None, status
+    raw_excerpts = payload.get("excerpts")
+    excerpts = _scoped_evidence(raw_excerpts, kb_id=settings.kb_id)
+    if not has_reliable_evidence(excerpts):
+        terminal = "unavailable" if status == "unavailable" else "no_evidence"
+        _log_probe("auto probe", "result", text, status=terminal,
+                   evidence=len(excerpts))
+        return None, terminal
+    if status == "ok":
+        sources = payload.get("sources")
+        if isinstance(sources, list) and sources:
+            reply = format_local_summary(payload.get("answer"), sources)
+            if reply:
+                _log_probe("auto probe", "result", text, status="ok",
+                           evidence=len(excerpts))
+                return _local_reply(reply), "ok"
+    reply = format_local_hits(excerpts)
+    _log_probe("auto probe", "result", text, status=status or "excerpts",
+               evidence=len(excerpts))
+    return (_local_reply(reply) if reply else None), (status or "excerpts")
+
+
+def _auto_probe_local(client: Any, settings: Settings, text: str) -> Optional[dict]:
+    """Automatic factual probe; a miss leaves the original turn to online chat."""
+    reply, _status = _probe_local(client, settings, text)
+    return reply
+
+
+def _personal_document_first(client: Any, settings: Settings, chat_id: str,
+                             text: str) -> Optional[dict]:
+    """Try this chat's authorized recent document before the wider KB.
+
+    Only the caller-supplied chat id is used to resolve the recent-document
+    mapping, and the backend re-authorizes the document on every read.  The
+    bridge additionally rejects an id/kb_id mismatch and filters every hit to the
+    same document.  A miss (or a gone/unreadable/queued document) returns None so
+    the caller may try the configured KB; an explicit document turn never calls
+    this helper.
+
+    This helper makes no model call and never widens scope beyond the same-chat
+    document or the configured KB.
+    """
+    try:
+        meta = _RECENT_DOCS.meta(chat_id)
+    except Exception as exc:  # noqa: BLE001 - an unreadable mapping is not a document
+        logger.warning("weixin-online: personal document lookup failed: %s",
+                       type(exc).__name__)
+        return None
+    if not isinstance(meta, dict):
+        return None
+    try:
+        doc_id = int(meta.get("doc_id"))
+    except (TypeError, ValueError):
+        return None
+    if doc_id <= 0:
+        return None
+
+    _log_probe("personal local route", "document-first selected", text)
+    try:
+        payload = client.get_document(doc_id)
+    except Exception as exc:  # noqa: BLE001 - fall back to the authorized KB
+        code = str(getattr(exc, "code", "") or "")
+        if code in {"not_found", "scope_denied"}:
+            _RECENT_DOCS.forget_if_current(chat_id, doc_id)
+        logger.warning("weixin-online: personal document read failed: %s",
+                       code or type(exc).__name__)
+        _log_probe("personal local route", "document-first result", text,
+                   status=code or "error")
+        return None
+    document = payload.get("document") if isinstance(payload, dict) else None
+    if not isinstance(document, dict):
+        _log_probe("personal local route", "document-first result", text,
+                   status="invalid")
+        return None
+    try:
+        document_id = int(document.get("id"))
+        document_kb = int(document.get("kb_id"))
+    except (TypeError, ValueError):
+        _RECENT_DOCS.forget_if_current(chat_id, doc_id)
+        _log_probe("personal local route", "document-first result", text,
+                   status="invalid")
+        return None
+    if document_id != doc_id or document_kb != int(settings.kb_id):
+        # Never follow a mapping into another chat/document/knowledge base.
+        _RECENT_DOCS.forget_if_current(chat_id, doc_id)
+        _log_probe("personal local route", "document-first result", text,
+                   status="scope_denied")
+        return None
+    status = document.get("status")
+    if isinstance(status, int) and not isinstance(status, bool) and status != 1:
+        # Processing/failed/unreadable: the personal route may still use the KB.
+        _log_probe("personal local route", "document-first result", text,
+                   status="not_indexed")
+        return None
+
+    try:
+        result = client.search_document(
+            document_kb, document_id, text, limit=6)
+    except Exception as exc:  # noqa: BLE001 - fall back to the authorized KB
+        code = str(getattr(exc, "code", "") or "")
+        if code in {"not_found", "scope_denied"}:
+            _RECENT_DOCS.forget_if_current(chat_id, doc_id)
+        logger.warning("weixin-online: personal document search failed: %s",
+                       code or type(exc).__name__)
+        _log_probe("personal local route", "document-first result", text,
+                   status=code or "error")
+        return None
+    rows = result.get("results") if isinstance(result, dict) else None
+    hits = _scoped_evidence(
+        rows, kb_id=settings.kb_id, doc_id=document_id)
+    display_name = str(meta.get("file_name") or document.get("file_name") or "")
+    reply = format_local_hits(hits, display_name=display_name)
+    if reply:
+        _log_probe("personal local route", "document-first result", text,
+                   status="ok", evidence=len(hits))
+        return _local_reply(reply)
+    _log_probe("personal local route", "document-first result", text,
+               status="no_match")
+    return None
+
+
+def _personal_local_answer(client: Any, settings: Settings, chat_id: str,
+                           text: str) -> Optional[dict]:
+    """Answer a first-person question locally, same-chat document first.
+
+    It first tries the chat's authorized recent document (``doc_id`` scope) and
+    only on a legitimate miss uses the same scoped ``/api/integration/search``
+    endpoint that backs the project's MCP ``knowledge_search`` tool.  The bridge
+    itself runs in the isolated online profile, where no MCP server is
+    registered.  Results are rendered as bounded verbatim excerpts, so there is
+    no generation step and no cloud model that could invent personal data.  A
+    final miss becomes a fixed local notice instead of an online turn.
+    """
+    _log_probe("personal local route", "selected", text)
+    document_reply = _personal_document_first(client, settings, chat_id, text)
+    if document_reply is not None:
+        return document_reply
+    try:
+        payload = client.search_kb(settings.kb_id, text, limit=6)
+    except Exception as exc:  # noqa: BLE001 - an outage is not permission to go online
+        logger.warning("weixin-online: personal local route failed: %s",
+                       type(exc).__name__)
+        _log_probe("personal local route", "result", text, status="unavailable")
+        return _local_reply(_PERSONAL_KB_UNAVAILABLE)
+    if not isinstance(payload, dict):
+        _log_probe("personal local route", "result", text, status="invalid")
+        return _local_reply(_PERSONAL_KB_UNAVAILABLE)
+    hits = _scoped_evidence(payload.get("results"), kb_id=settings.kb_id)
+    reply = format_local_hits(hits)
+    if reply:
+        _log_probe("personal local route", "result", text, status="ok",
+                   evidence=len(hits))
+        return _local_reply(reply)
+    _log_probe("personal local route", "result", text, status="no_match")
+    return _local_reply(_PERSONAL_KB_NO_MATCH)
+
+
+def _answer_local_only(event: Any, settings: Settings) -> Optional[dict]:
+    """Answer a local-KB, personal or automatic-probe question without entering online.
+
+    Returns ``{"action": "reply_local", "text": ...}`` (delivered directly, the
+    event dropped) or None for ordinary chat.  An explicit local-KB question,
+    a first-person personal question and a detected document follow-up fail
+    closed to a fixed local reply on uncertainty.  An automatic probe returns
+    None on a miss so the normal online dialogue receives only the original
+    question (no local excerpts, ids or history).
+    """
+    text = (getattr(event, "text", "") or "").strip()
+    if not text or text.startswith("/"):
+        return None
+    base = classify_document_intent(text)
+    explicit_kb = local_kb_intent(text)
+    # Personal questions are local-only even though they are not document-specific:
+    # the local KB is the only acceptable source for "my" projects/experience.
+    personal = (
+        not base.document_related and not explicit_kb
+        and personal_question_intent(text))
+    auto_probe = (
+        not base.document_related and not explicit_kb and not personal
+        and auto_probe_intent(text))
+    if not base.document_related and not explicit_kb and not personal and not auto_probe:
+        return None
+    client = IntegrationClient(settings)
+    intent = base
+    if base.document_related:
+        # Classify before any document read or retrieval.  The model only sees the
+        # current utterance and whether this chat has a recent upload.
+        try:
+            intent = _classify_turn_intent(client, event, text, base)
+        except Exception as exc:  # noqa: BLE001 - local KB must never fall through online
+            logger.warning("weixin-online: intent classification failed: %s",
+                           type(exc).__name__)
+            intent = classify_document_intent_with_model(
+                text, False, None, base=base)
+        # A valid all-false model answer may mean ordinary chat, but never for an
+        # explicit current-document reference: keep the same-chat rule instead of
+        # widening to the whole knowledge base.
+        if not intent.document_related and references_current_document(text):
+            intent = base
+    doc_follow_up = intent.document_related
+    if not doc_follow_up and not explicit_kb:
+        if personal:
+            return _personal_local_answer(
+                client, settings, _chat_id(event), text)
+        return _auto_probe_local(client, settings, text) if auto_probe else None
+    doc_id = None
+    display_name = ""
+    status_text = ""
+    no_match = _LOCAL_KB_NO_MATCH
+    if doc_follow_up:
+        try:
+            resolved = resolve_follow_up(
+                client, _RECENT_DOCS, _chat_id(event), text,
+                expected_kb_id=settings.kb_id,
+                processing_template=RESOURCE_PROCESSING_MESSAGE, status_only=True,
+                intent=intent)
+        except Exception as exc:  # noqa: BLE001 - local KB must never fall through online
+            logger.warning("weixin-online: local follow-up failed: %s", type(exc).__name__)
+            return _local_reply(_LOCAL_KB_UNAVAILABLE)
+        action = (resolved or {}).get("action")
+        copy = str((resolved or {}).get("text") or "").strip()
+        if action == "handled" and copy:
+            return _local_reply(copy)
+        if action == "ready":
+            doc_id = resolved["doc_id"]
+            display_name = str(resolved.get("display_name") or "")
+            status_text = str(resolved.get("status_text") or "")
+            no_match = format_local_summary(
+                DOC_NO_MATCH_MESSAGE.format(
+                    name=resolved.get("file_name") or "这份文档"), [])
+    try:
+        summarize_kwargs = {"doc_id": doc_id}
+        if display_name:
+            summarize_kwargs["display_name"] = display_name
+        payload = client.summarize(settings.kb_id, text, **summarize_kwargs)
+    except Exception as exc:  # noqa: BLE001 - a KB outage is not permission to go online
+        logger.warning("weixin-online: local KB summary failed: %s", type(exc).__name__)
+        payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
+    raw_excerpts = payload.get("excerpts")
+    excerpts = _scoped_evidence(
+        raw_excerpts, kb_id=settings.kb_id, doc_id=doc_id)
+    evidence_rejected = (
+        isinstance(raw_excerpts, list) and bool(raw_excerpts) and not excerpts)
+    if payload.get("status") == "no_match" or evidence_rejected:
+        # A claimed answer with no in-scope body evidence (wrong doc/kb, TOC, or
+        # heading) must not be forwarded; the local no-match copy stays truthful.
+        return _local_reply(_with_local_status(status_text, no_match))
+    if payload.get("status") == "ok":
+        sources = payload.get("sources")
+        reply = format_local_summary(
+            payload.get("answer"), sources if isinstance(sources, list) else [],
+            display_name=display_name)
+        if reply:
+            return _local_reply(_with_local_status(status_text, reply))
+    reply = format_local_hits(excerpts, display_name=display_name)
+    if reply:
+        return _local_reply(_with_local_status(status_text, reply))
+
+    # The fallback endpoints independently authorize their reads. Use them if
+    # the summary endpoint could not supply excerpts.
+    try:
+        if doc_id is None:
+            hits = client.search_kb(settings.kb_id, text, limit=6).get("results") or []
+        else:
+            hits = _retry_local_document_excerpts(client, settings.kb_id, doc_id, text)
+    except Exception as exc:  # noqa: BLE001 - never turn local KB errors into online events
+        logger.warning("weixin-online: local KB fallback failed: %s", type(exc).__name__)
+        return _local_reply(_with_local_status(status_text, _LOCAL_KB_UNAVAILABLE))
+    hits = _scoped_evidence(hits, kb_id=settings.kb_id, doc_id=doc_id)
+    reply = format_local_hits(hits, display_name=display_name)
+    if reply:
+        return _local_reply(_with_local_status(status_text, reply))
+    fallback = (_LOCAL_KB_UNAVAILABLE if payload.get("status") == "unavailable"
+                else no_match)
+    return _local_reply(_with_local_status(status_text, fallback))
+
+
+def _retry_local_document_excerpts(client: IntegrationClient, kb_id: int,
+                                   doc_id: int, question: str) -> list[dict]:
+    excerpts = client.get_document_excerpts(doc_id, limit=6)
+    if (excerpts.get("kb_id") != kb_id or excerpts.get("doc_id") != doc_id
+            or excerpts.get("status_name") != "indexed"):
+        return []
+    sampled = [{**hit, "file_name": excerpts.get("file_name")}
+               for hit in excerpts.get("excerpts", []) if hit.get("doc_id") == doc_id]
+    try:
+        hits = client.search_document(kb_id, doc_id, question, limit=6).get("results") or []
+    except Exception as exc:  # noqa: BLE001 - ordered excerpts can still support a local reply
+        if getattr(exc, "code", "") in {"scope_denied", "not_found"}:
+            raise
+        return sampled
+    return [hit for hit in hits if hit.get("doc_id") == doc_id] + sampled
+
+
+async def _deliver_local_reply(gateway: Any, event: Any, text: str) -> dict:
+    """Send a private local answer through the adapter and drop the online event.
+
+    The reply never goes through the agent, so no provider request and no session
+    history can carry it.  If the adapter is unavailable or the send fails, the
+    message is dropped (``skip``): never falling back to the online turn is the
+    point of this path.
+    """
+    adapter = _resolve_adapter(gateway, event.source)
+    send = _adapter_send(adapter, _chat_id(event), limit=DEFAULT_MESSAGE_LIMIT) if adapter else None
+    if send is None:
+        logger.warning("weixin-online: no adapter for local reply; dropping (not sent online)")
+        return {"action": "skip"}
+    try:
+        await send(text)
+    except Exception as exc:  # noqa: BLE001 - delivery failure must not become an online turn
+        logger.warning("weixin-online: local reply send failed: %s", type(exc).__name__)
+    return {"action": "skip"}
+
+
 async def _ground_document_follow_up(event: Any, settings: Settings,
                                      pending_receipts: dict | None) -> Optional[dict]:
     """Ground a same-chat document follow-up in the chat's latest imported document.
@@ -995,12 +1726,25 @@ async def _ground_document_follow_up(event: Any, settings: Settings,
     text = (getattr(event, "text", "") or "").strip()
     if not text or text.startswith("/"):
         return None
+    base = classify_document_intent(text)
+    if not base.document_related:
+        return None
+    client = IntegrationClient(settings)
+    try:
+        intent = await asyncio.to_thread(
+            _classify_turn_intent, client, event, text, base)
+    except Exception as exc:  # noqa: BLE001 - grounding must not break dispatch
+        logger.warning("weixin-followup: intent classification failed: %s",
+                       type(exc).__name__)
+        intent = classify_document_intent_with_model(text, False, None, base=base)
+    if not intent.document_related:
+        return None
     try:
         resolved = await asyncio.to_thread(
-            resolve_follow_up, IntegrationClient(settings), _RECENT_DOCS,
+            resolve_follow_up, client, _RECENT_DOCS,
             _chat_id(event), text,
             expected_kb_id=settings.kb_id,
-            processing_template=RESOURCE_PROCESSING_MESSAGE)
+            processing_template=RESOURCE_PROCESSING_MESSAGE, intent=intent)
     except Exception as exc:  # noqa: BLE001 - a grounding failure must not break dispatch
         logger.warning("weixin-followup: grounding failed: %s", type(exc).__name__)
         return None
@@ -1028,8 +1772,6 @@ def _make_handler(ctx: Any, pending_receipts: dict | None = None,
 
     async def handler(event: Any, gateway: Any = None, session_store: Any = None, **kwargs: Any) -> Optional[dict]:
         settings = load_settings(ctx)
-        if not settings.configured:
-            return None
         attachment = is_weixin_attachment_event(event)
         text_event = is_weixin_text_event(event)
         if not attachment and not text_event:
@@ -1037,12 +1779,56 @@ def _make_handler(ctx: Any, pending_receipts: dict | None = None,
         authorize = getattr(gateway, "_is_user_authorized_for_source", None)
         if authorize is None or not authorize(event.source):
             return None
+        routed_online = _routed_to_online(event, settings)
+        if routed_online:
+            _remember_routed_online(event)
+        if settings.require_online_profile and not settings.online_mode and not routed_online:
+            # The default profile must never serve WeChat itself: its model is
+            # DeepSeek and it owns private history + the local KB MCP.  Refuse
+            # before any attachment/OCR/model work, and do not require the KB
+            # token to be configured for this guard to work.
+            return await _deliver_local_reply(
+                gateway, event, ONLINE_PROFILE_UNAVAILABLE)
+        if text_event and settings.enabled:
+            # Explicit remember/update/list/forget commands are local-only.  They run
+            # before the integration-configured gate so an outage or a missing memory
+            # scope still produces a truthful local reply instead of a model turn.
+            memory_reply = await asyncio.to_thread(
+                memory_module.handle_memory_command, event, settings,
+                IntegrationClient(settings))
+            if memory_reply is not None:
+                return await _deliver_local_reply(gateway, event, memory_reply)
+        # pre_gateway_dispatch runs at ingress, usually under the launch/default
+        # profile even when the turn is routed to the online profile.
+        online_ingress = settings.online_mode or (
+            settings.require_online_profile and routed_online)
+        if not settings.configured:
+            if online_ingress and text_event and settings.enabled:
+                message = event.text or ""
+                if (local_kb_intent(message) or personal_question_intent(message)
+                        or (not message.lstrip().startswith("/")
+                            and document_follow_up(message))):
+                    return await _deliver_local_reply(gateway, event, _LOCAL_KB_UNAVAILABLE)
+            return None
         message_id = _message_id(event)
         # Image-only (photo, no caption): stage it and answer with the OCR original text after
         # extraction, instead of running the agent turn.
         if attachment and is_image_only_event(event) and message_id and pending_ocr is not None:
-            return await _start_ocr_response(event, gateway, settings, message_id, pending_ocr)
+            return await _start_ocr_response(
+                event, gateway, settings, message_id, pending_ocr,
+                direct=online_ingress)
         if text_event:
+            if online_ingress:
+                # The integration API owns the local model lease. The gateway
+                # delivers the local result directly without grounding an online turn.
+                if settings.allow_online_excerpts:
+                    logger.warning(
+                        "weixin-online: allow_online_excerpts is set but cloud excerpts are "
+                        "not implemented; keeping the local direct-reply path")
+                local = await asyncio.to_thread(_answer_local_only, event, settings)
+                if local is not None:
+                    return await _deliver_local_reply(gateway, event, local["text"])
+                return None
             admitted, grounding_allowed = await _admit_text_event(
                 event, settings, pending_receipts, resource_queue)
             if admitted is not None:
@@ -1061,6 +1847,21 @@ def _make_handler(ctx: Any, pending_receipts: dict | None = None,
             return None
         if not status_text:
             return None
+        # Online profile: the import is local-only; the model must never receive doc/task
+        # ids or extracted text.  A caption question is answered locally when it is an
+        # explicit KB follow-up, otherwise only the caption (no KB content) goes online.
+        if online_ingress:
+            caption = (getattr(event, "text", "") or "").strip()
+            event.media_urls = []
+            event.media_types = []
+            if caption:
+                local = await asyncio.to_thread(_answer_local_only, event, settings)
+                if local is not None:
+                    return await _deliver_local_reply(gateway, event, local["text"])
+                receipt = online_attachment_receipt()
+                return {"action": "rewrite", "text": f"{receipt}\n{caption}"}
+            return await _deliver_local_reply(
+                gateway, event, online_attachment_receipt())
         # A caption on an uploaded file starts an agent turn too; apply the same admission after
         # the import so it cannot race the just-started image/PDF index task.
         if (getattr(event, "text", "") or "").strip():
@@ -1086,9 +1887,26 @@ def _make_handler(ctx: Any, pending_receipts: dict | None = None,
     return handler
 
 
+_OCR_TASKS: set[asyncio.Task] = set()
+
+
+async def _run_ocr_job(job: dict) -> None:
+    try:
+        await _deliver_ocr(job)
+    except Exception as exc:  # noqa: BLE001 - a background OCR job must not crash the loop
+        logger.warning("weixin-ocr: direct delivery failed: %s", type(exc).__name__)
+
+
 async def _start_ocr_response(event: Any, gateway: Any, settings: Settings,
-                              message_id: str, pending_ocr: dict) -> Optional[dict]:
-    """Stage an image-only message and register its OCR job for ``post_gateway_admission``."""
+                              message_id: str, pending_ocr: dict,
+                              *, direct: bool = False) -> Optional[dict]:
+    """Stage an image-only message and register its OCR job for ``post_gateway_admission``.
+
+    ``direct`` is the online-route case: the post-admission hook runs under the
+    routed profile's plugin instance, so the default ingress instance's pending
+    job would never be consumed.  Run the same truthful OCR delivery as a
+    background task and drop the event; no model sees the image or OCR text.
+    """
     try:
         rows = await asyncio.to_thread(ingest, event, settings)
     except Exception as exc:  # noqa: BLE001 - one bad image must not break dispatch
@@ -1099,7 +1917,7 @@ async def _start_ocr_response(event: Any, gateway: Any, settings: Settings,
     for key, job in list(pending_ocr.items()):
         if now - job.get("created", now) > DEDUP_TTL_SECONDS:
             del pending_ocr[key]
-    pending_ocr[message_id] = {
+    job = {
         "doc_id": _first_doc_id(rows),
         "ingest_error": _first_ingest_error(rows),
         "adapter": _resolve_adapter(gateway, event.source),
@@ -1110,6 +1928,12 @@ async def _start_ocr_response(event: Any, gateway: Any, settings: Settings,
     # Never let the raw image reach the model: the OCR response owns this message.
     event.media_urls = []
     event.media_types = []
+    if direct:
+        task = asyncio.create_task(_run_ocr_job(job))
+        _OCR_TASKS.add(task)
+        task.add_done_callback(_OCR_TASKS.discard)
+        return {"action": "skip"}
+    pending_ocr[message_id] = job
     return None
 
 
@@ -1176,10 +2000,110 @@ def _make_pre_llm_call(ctx: Any):
         platform = str(kwargs.get("platform") or "").strip().lower()
         if platform != "weixin":
             return None
+        settings = load_settings(ctx)
+        if settings.require_online_profile and not settings.online_mode:
+            # Defence in depth for the default profile: veto the turn before any
+            # inference request even if the dispatch guard was bypassed.  A
+            # sender the ingress marked as routed to the online profile is
+            # allowed (the normal turn scope also carries the online plugin).
+            if _is_routed_online_sender(kwargs.get("sender_id")):
+                return online_context()
+            return {"action": "block", "message": ONLINE_PROFILE_UNAVAILABLE}
+        # Voice notes are transcribed after pre_gateway_dispatch, so the ingress
+        # hook never sees their text.  Intercept explicit preference commands here
+        # as well; the local reply blocks the online turn before any inference.
+        if not str(kwargs.get("parent_session_id") or "").strip():
+            memory_text = memory_module.memory_text_for_hook(
+                kwargs.get("user_message"))
+            if memory_text and memory_module.parse_memory_command(memory_text) is not None:
+                if not settings.enabled:
+                    return {"action": "block", "message": memory_module.MEMORY_DISABLED}
+                identity = memory_module.identity_from_hook(
+                    kwargs.get("sender_id"), kwargs.get("session_id"),
+                    getattr(settings, "account_id", ""))
+                memory_reply = memory_module.handle_memory_command(
+                    None, settings, IntegrationClient(settings),
+                    identity=identity, text=memory_text)
+                if memory_reply is not None:
+                    return {"action": "block", "message": memory_reply}
+        online_turn = is_online(settings) or (
+            settings.require_online_profile
+            and _is_routed_online_sender(kwargs.get("sender_id")))
+        raw_user_text = str(kwargs.get("user_message") or "").strip()
+        # Voice turns may arrive as ``"<transcript>" [User sent audio: <path>]``.
+        # Only the transcript is used for the local probe; the audio path is not
+        # sent to the KB backend, logged or stored.
+        user_text = (memory_module.memory_text_for_hook(raw_user_text)
+                     or raw_user_text)
+        doc_or_kb = document_follow_up(user_text) or local_kb_intent(user_text)
+        personal = (not doc_or_kb and personal_question_intent(user_text))
+        auto_probe = (not doc_or_kb and not personal
+                      and auto_probe_intent(user_text))
+        if (online_turn and user_text and not user_text.startswith("/")
+                and not str(kwargs.get("parent_session_id") or "").strip()
+                and (doc_or_kb or personal or auto_probe)):
+            # Voice notes are transcribed after pre_gateway_dispatch, so this is the
+            # first point that sees their text.  Document/KB and personal turns are
+            # answered locally and inference is blocked.  An automatic factual probe
+            # may fall through to the normal online context when it finds no reliable
+            # evidence; a personal question never does.
+            identity = memory_module.identity_from_hook(
+                kwargs.get("sender_id"), kwargs.get("session_id"),
+                getattr(settings, "account_id", ""))
+            if identity is None and doc_or_kb:
+                # A real document turn carries a session id; without a trustworthy
+                # identity we cannot scope the same-chat metadata.  A direct unit call
+                # with no session keeps the pre-existing context contract.
+                if str(kwargs.get("session_id") or "").strip():
+                    return {"action": "block", "message": _LOCAL_KB_UNAVAILABLE}
+            else:
+                if not settings.configured:
+                    if personal:
+                        return {"action": "block", "message": _PERSONAL_KB_UNAVAILABLE}
+                    if doc_or_kb:
+                        return {"action": "block", "message": _LOCAL_KB_UNAVAILABLE}
+                    return None
+                local_event = SimpleNamespace(
+                    text=user_text,
+                    source=SimpleNamespace(chat_id=identity.chat_id if identity else ""))
+                try:
+                    local = _answer_local_only(local_event, settings)
+                except Exception as exc:  # noqa: BLE001 - never fall through online
+                    logger.warning("weixin-online: voice local answer failed: %s",
+                                   type(exc).__name__)
+                    if personal:
+                        return {"action": "block", "message": _PERSONAL_KB_UNAVAILABLE}
+                    if doc_or_kb:
+                        return {"action": "block", "message": _LOCAL_KB_UNAVAILABLE}
+                    return None
+                reply = str((local or {}).get("text") or "").strip()
+                if reply:
+                    return {"action": "block", "message": reply}
+                if personal:
+                    return {"action": "block", "message": _PERSONAL_KB_UNAVAILABLE}
+                if doc_or_kb:
+                    return {"action": "block", "message": _LOCAL_KB_UNAVAILABLE}
+                # Automatic probe miss: only the original transcript goes online.
+        if not settings.configured:
+            return None
+        if is_online(settings):
+            # No local-model lease and no KB context on the isolated online profile.
+            # The only injected data is the bounded, allowlisted preference block for
+            # this trusted sender/chat; never documents, KB text or profile history.
+            context = online_context()
+            if not str(kwargs.get("parent_session_id") or "").strip():
+                identity = memory_module.identity_from_hook(
+                    kwargs.get("sender_id"), kwargs.get("session_id"),
+                    getattr(settings, "account_id", ""))
+                preference_context = memory_module.fetch_memory_context(
+                    settings, identity, IntegrationClient(settings))
+                if preference_context:
+                    context["context"] = (
+                        f"{context['context']}\n\n{preference_context}")
+            return context
         if str(kwargs.get("parent_session_id") or "").strip():
             return None  # delegated child inherits the parent turn's lease
-        settings = load_settings(ctx)
-        if not settings.configured or not settings.resource_admission:
+        if not settings.resource_admission:
             return None
         text = str(kwargs.get("user_message") or "").strip()
         if not text or text.startswith("/"):
@@ -1241,6 +2165,41 @@ def _make_post_llm_call(ctx: Any):
     return post_llm_call
 
 
+def _make_pre_tool_call(ctx: Any):
+    """Deny every tool except explicit TTS on the isolated online profile."""
+
+    def pre_tool_call(**kwargs: Any) -> Optional[dict]:
+        settings = load_settings(ctx)
+        routed_online = (
+            settings.require_online_profile and not settings.online_mode
+            and _is_routed_online_session(kwargs.get("session_id")))
+        return check_tool_call(
+            settings, str(kwargs.get("tool_name") or ""),
+            kwargs.get("args") if isinstance(kwargs.get("args"), dict) else None,
+            online=True if routed_online else None)
+
+    return pre_tool_call
+
+
+def _make_transform_llm_output(ctx: Any):
+    """Last defence: a raw KB grounding block never reaches WeChat from an online turn."""
+
+    def transform_llm_output(response_text: Any = "", platform: str = "",
+                             session_id: str = "", **_kwargs: Any) -> Optional[str]:
+        if str(getattr(platform, "value", platform) or "").strip().lower() != "weixin":
+            return None
+        settings = load_settings(ctx)
+        if settings.require_online_profile and not settings.online_mode:
+            if _is_routed_online_session(session_id):
+                return None
+            return ONLINE_PROFILE_UNAVAILABLE
+        if not is_online(settings) or not isinstance(response_text, str):
+            return None
+        return sanitize_online_reply(response_text)
+
+    return transform_llm_output
+
+
 def register(ctx: Any) -> None:
     """Stage attachments before dispatch, OCR-answer image-only photos, and return receipts."""
     pending_receipts = {}
@@ -1263,8 +2222,12 @@ def register(ctx: Any) -> None:
     ctx.register_hook("post_gateway_admission", reply_after_admission)
     ctx.register_hook("pre_llm_call", _make_pre_llm_call(ctx))
     ctx.register_hook("post_llm_call", _make_post_llm_call(ctx))
-    # Schema-dump guard first: the first non-empty transform wins, and a tool-schema dump must
-    # become the fixed notice rather than survive TTS sanitizing as Chinese description lines.
+    ctx.register_hook("pre_tool_call", _make_pre_tool_call(ctx))
+    # Online KB-leak guard first: the first non-empty transform wins, and a raw
+    # grounding block must not survive as Chinese description lines.
+    ctx.register_hook("transform_llm_output", _make_transform_llm_output(ctx))
+    # Schema-dump guard next: a tool-schema dump must become the fixed notice
+    # rather than survive TTS sanitizing as Chinese description lines.
     register_reply_guard(ctx)
     register_tts_guard(ctx)
     logger.info("enterprise-kb-weixin-bridge: registered gateway/resource hooks")

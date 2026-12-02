@@ -13,6 +13,9 @@ import VoiceRecorder from '@/components/VoiceRecorder.vue'
 
 const store = useUserStore()
 
+/** 窄屏会话列表抽屉开关 */
+const sidebarOpen = ref(false)
+
 /** 输入框为空时展示的示例问题 */
 const EXAMPLES = ['读书笔记里有哪些重点？', '这份技术资料的关键结论是什么？', '我的旅行计划安排在什么时候？', '工作文档里规定的流程是什么？']
 
@@ -73,6 +76,7 @@ async function selectSession(id: number) {
   currentId.value = id
   await refreshMessages(id)
   scrollToBottom()
+  sidebarOpen.value = false
 }
 
 /** 新建会话 */
@@ -82,6 +86,8 @@ async function newSession() {
   sessions.value.unshift(session)
   currentId.value = session.id
   messages.value = []
+  messagesTotal.value = 0
+  sidebarOpen.value = false
 }
 
 /**
@@ -98,6 +104,7 @@ async function removeSession(s: ChatSession) {
   if (currentId.value === s.id) {
     currentId.value = null
     messages.value = []
+    messagesTotal.value = 0
   }
 }
 
@@ -258,77 +265,134 @@ onMounted(async () => {
 
 <template>
   <div class="chat-page">
-    <!-- 左侧会话列表 -->
-    <aside class="sidebar">
+    <transition name="fade">
+      <div v-if="sidebarOpen" class="sidebar-mask" @click="sidebarOpen = false" />
+    </transition>
+
+    <!-- 左侧会话列表；窄屏为可滑出的抽屉 -->
+    <aside class="sidebar" :class="{ open: sidebarOpen }" aria-label="会话列表">
       <div class="brand">
-        <el-icon :size="22"><ChatDotRound /></el-icon>
-        <span>知识库问答</span>
-      </div>
-      <el-button type="primary" icon="Plus" class="new-btn" @click="newSession">新建对话</el-button>
-      <div class="session-list">
-        <div
-          v-for="s in sessions"
-          :key="s.id"
-          class="session-item"
-          :class="{ active: s.id === currentId }"
-          @click="selectSession(s.id)"
-        >
-          <el-icon><ChatLineSquare /></el-icon>
-          <span class="session-title" :title="s.title">{{ s.title }}</span>
-          <el-icon class="session-del" title="删除会话" @click.stop="removeSession(s)"><Delete /></el-icon>
+        <span class="brand-mark">
+          <el-icon :size="17"><ChatDotRound /></el-icon>
+        </span>
+        <div class="brand-copy">
+          <strong>知识库问答</strong>
+          <span>会话空间</span>
         </div>
-        <el-empty v-if="!sessions.length" description="暂无会话" :image-size="60" />
+        <button
+          type="button"
+          class="icon-button sidebar-close"
+          aria-label="关闭会话列表"
+          @click="sidebarOpen = false"
+        >
+          <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+            <path d="M5 5l10 10M15 5L5 15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="sidebar-top">
+        <el-button type="primary" icon="Plus" class="new-btn" @click="newSession">新建对话</el-button>
+      </div>
+
+      <div class="session-group">
+        <div class="section-label">最近对话</div>
+        <div class="session-list">
+          <button
+            v-for="s in sessions"
+            :key="s.id"
+            type="button"
+            class="session-item"
+            :class="{ active: s.id === currentId }"
+            :aria-current="s.id === currentId ? 'page' : undefined"
+            @click="selectSession(s.id)"
+          >
+            <el-icon class="session-icon"><ChatLineSquare /></el-icon>
+            <span class="session-title" :title="s.title">{{ s.title }}</span>
+            <el-icon class="session-del" title="删除会话" @click.stop="removeSession(s)"><Delete /></el-icon>
+          </button>
+          <el-empty v-if="!sessions.length" description="暂无会话" :image-size="56" />
+        </div>
       </div>
     </aside>
 
     <!-- 右侧对话区 -->
     <main class="main">
       <header class="header">
-        <div class="scope">
-          <span>检索范围：</span>
-          <el-select v-model="kbId" placeholder="全部知识库" clearable style="width: 180px">
-            <el-option v-for="kb in kbList" :key="kb.id" :label="kb.name" :value="kb.id" />
-          </el-select>
+        <div class="header-left">
+          <button
+            type="button"
+            class="icon-button sidebar-toggle"
+            aria-label="打开会话列表"
+            @click="sidebarOpen = true"
+          >
+            <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
+              <path d="M3 5.5h14M3 10h14M3 14.5h14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+            </svg>
+          </button>
+          <div class="scope">
+            <span class="scope-label">检索范围</span>
+            <el-select v-model="kbId" placeholder="全部知识库" clearable class="scope-select">
+              <el-option v-for="kb in kbList" :key="kb.id" :label="kb.name" :value="kb.id" />
+            </el-select>
+          </div>
         </div>
         <div class="header-right">
-          <router-link to="/search">
-            <el-button plain icon="Search">检索原文</el-button>
+          <router-link to="/search" class="header-action" aria-label="检索原文">
+            <el-button text icon="Search" class="header-button">
+              <span class="action-label">检索原文</span>
+            </el-button>
           </router-link>
-          <router-link v-if="store.isAdmin" to="/admin/home">
-            <el-button plain icon="Setting">管理后台</el-button>
+          <router-link v-if="store.isAdmin" to="/admin/home" class="header-action" aria-label="管理后台">
+            <el-button text icon="Setting" class="header-button">
+              <span class="action-label">管理后台</span>
+            </el-button>
           </router-link>
+          <span class="header-divider" aria-hidden="true" />
           <UserMenu />
         </div>
       </header>
 
       <div ref="messageBox" class="messages">
-        <div v-if="hasMoreMessages" class="load-more">
-          <el-button link type="primary" :loading="false" @click="loadMoreMessages">加载更早消息</el-button>
-        </div>
-        <div v-if="!messages.length" class="welcome">
-          <h2>您好，{{ store.user?.nickname }}</h2>
-          <p>我是你的个人知识库助手，会依据你上传的读书笔记、学习资料、工作文档和生活记录回答；资料里没有依据时会直接说明。试试这些：</p>
-          <div class="examples">
-            <el-button v-for="q in EXAMPLES" :key="q" round @click="send(q)">{{ q }}</el-button>
+        <div class="messages-inner">
+          <div v-if="hasMoreMessages" class="load-more">
+            <el-button link type="primary" :loading="false" @click="loadMoreMessages">加载更早消息</el-button>
           </div>
+          <div v-if="!messages.length" class="welcome">
+            <h2>您好，{{ store.user?.nickname }}</h2>
+            <p>我是你的个人知识库助手，会依据你上传的读书笔记、学习资料、工作文档和生活记录回答；资料里没有依据时会直接说明。试试这些：</p>
+            <div class="examples">
+              <button v-for="q in EXAMPLES" :key="q" type="button" class="example" @click="send(q)">
+                <span>{{ q }}</span>
+                <span class="example-arrow" aria-hidden="true">→</span>
+              </button>
+            </div>
+          </div>
+          <MessageItem v-for="(m, i) in messages" :key="m.id ?? `tmp-${i}`" :message="m" />
         </div>
-        <MessageItem v-for="(m, i) in messages" :key="m.id ?? `tmp-${i}`" :message="m" />
       </div>
 
-      <div class="input-area">
-        <VoiceRecorder :disabled="generating" @send="sendVoice" />
-        <el-input
-          v-model="question"
-          type="textarea"
-          :autosize="{ minRows: 2, maxRows: 6 }"
-          resize="none"
-          maxlength="1000"
-          placeholder="请输入问题，Enter 发送，Shift + Enter 换行"
-          aria-label="输入问题"
-          @keydown="onKeydown"
-        />
-        <el-button v-if="generating" type="danger" plain icon="VideoPause" @click="stop">停止</el-button>
-        <el-button v-else type="primary" icon="Promotion" :disabled="!question.trim()" @click="send()">发送</el-button>
+      <div class="composer-area">
+        <div class="composer">
+          <VoiceRecorder :disabled="generating" @send="sendVoice" />
+          <el-input
+            v-model="question"
+            type="textarea"
+            :autosize="{ minRows: 2, maxRows: 6 }"
+            resize="none"
+            maxlength="1000"
+            class="composer-input"
+            placeholder="请输入问题，Enter 发送，Shift + Enter 换行"
+            aria-label="输入问题"
+            @keydown="onKeydown"
+          />
+          <el-button v-if="generating" type="danger" plain icon="VideoPause" class="send-btn" @click="stop">
+            停止
+          </el-button>
+          <el-button v-else type="primary" icon="Promotion" class="send-btn" :disabled="!question.trim()" @click="send()">
+            发送
+          </el-button>
+        </div>
       </div>
     </main>
   </div>
@@ -337,145 +401,527 @@ onMounted(async () => {
 <style scoped>
 .chat-page {
   display: flex;
-  height: 100%;
+  height: 100dvh;
+  background: var(--app-bg);
 }
 
 .sidebar {
-  width: 260px;
   display: flex;
   flex-direction: column;
-  background: #fff;
-  border-right: 1px solid #ebeef5;
+  flex-shrink: 0;
+  width: clamp(272px, 12vw, 340px);
+  background: var(--app-surface);
+  border-right: 1px solid var(--app-border);
 }
 
 .brand {
-  height: 60px;
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 8px;
-  font-size: 16px;
+  gap: 10px;
+  flex-shrink: 0;
+  height: 64px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--app-border);
+}
+
+.brand-mark {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--app-accent);
+  color: #fff;
+}
+
+.brand-copy {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.3;
+  min-width: 0;
+}
+
+.brand-copy strong {
+  font-size: 14px;
   font-weight: 600;
-  color: #409eff;
-  border-bottom: 1px solid #ebeef5;
+  letter-spacing: 0.01em;
+}
+
+.brand-copy span {
+  font-size: 11px;
+  color: var(--app-text-muted);
+  letter-spacing: 0.08em;
+}
+
+.sidebar-close {
+  display: none;
+  margin-left: auto;
+}
+
+.sidebar .sidebar-close {
+  display: none;
+}
+
+.sidebar-top {
+  padding: 16px 16px 8px;
 }
 
 .new-btn {
-  margin: 16px;
+  width: 100%;
+  height: 38px;
+  font-size: 13.5px;
+}
+
+.session-group {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.section-label {
+  padding: 8px 18px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--app-text-muted);
 }
 
 .session-list {
   flex: 1;
   overflow-y: auto;
-  padding: 0 8px 16px;
+  padding: 0 10px 16px;
 }
 
 .session-item {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 12px;
-  margin-bottom: 4px;
-  border-radius: 6px;
+  width: 100%;
+  margin-bottom: 2px;
+  padding: 9px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--app-radius);
+  background: transparent;
+  color: var(--app-text-secondary);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: left;
   cursor: pointer;
-  color: #606266;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
 
 .session-item:hover {
-  background: #f5f7fa;
+  background: var(--app-surface-hover);
+  color: var(--app-text);
 }
 
 .session-item.active {
-  background: #ecf5ff;
-  color: #409eff;
+  background: var(--app-accent-soft);
+  border-color: var(--app-accent-soft-strong);
+  color: var(--app-accent);
+  font-weight: 500;
+}
+
+.session-icon {
+  flex-shrink: 0;
+  font-size: 15px;
+  color: var(--app-text-faint);
+}
+
+.session-item.active .session-icon {
+  color: var(--app-accent);
 }
 
 .session-title {
   flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .session-del {
+  flex-shrink: 0;
   visibility: hidden;
-  color: #909399;
+  color: var(--app-text-faint);
 }
 
-.session-item:hover .session-del {
+.session-item:hover .session-del,
+.session-item:focus-visible .session-del {
   visibility: visible;
 }
 
 .session-del:hover {
-  color: #f56c6c;
+  color: var(--app-danger);
 }
 
 .main {
-  flex: 1;
   display: flex;
   flex-direction: column;
+  flex: 1;
   min-width: 0;
 }
 
 .header {
-  height: 60px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 24px;
-  background: #fff;
-  border-bottom: 1px solid #ebeef5;
+  gap: 12px;
+  flex-shrink: 0;
+  height: 64px;
+  padding: 0 clamp(24px, 1.5vw, 40px);
+  background: var(--app-surface);
+  border-bottom: 1px solid var(--app-border);
+}
+
+.header-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--app-radius);
+  background: transparent;
+  color: var(--app-text-secondary);
+  cursor: pointer;
+}
+
+.icon-button:hover {
+  background: var(--app-surface-hover);
+  color: var(--app-text);
+}
+
+.sidebar-toggle {
+  display: none;
 }
 
 .scope {
   display: flex;
   align-items: center;
-  color: #606266;
+  gap: 8px;
+  min-width: 0;
+}
+
+.scope-label {
+  font-size: 12.5px;
+  color: var(--app-text-muted);
+  white-space: nowrap;
+}
+
+.scope-select {
+  width: 180px;
 }
 
 .header-right {
   display: flex;
   align-items: center;
-  gap: 20px;
+  gap: 12px;
+}
+
+.header-action {
+  display: inline-flex;
+}
+
+.header-button {
+  height: 34px;
+  padding: 0 10px;
+  color: var(--app-text-secondary);
+  font-size: 13px;
+}
+
+.header-button:hover {
+  color: var(--app-accent);
+  background: var(--app-accent-soft);
+}
+
+.header-divider {
+  width: 1px;
+  height: 20px;
+  background: var(--app-border);
 }
 
 .messages {
   flex: 1;
   overflow-y: auto;
-  padding: 24px 10%;
+  padding: clamp(28px, 1.8vw, 40px) clamp(24px, 1.5vw, 44px) 12px;
+}
+
+.messages-inner {
+  width: 100%;
+  max-width: clamp(860px, 55vw, 980px);
+  margin: 0 auto;
 }
 
 .load-more {
+  margin-bottom: 12px;
   text-align: center;
-  margin-bottom: 8px;
+}
+
+.load-more :deep(.el-button) {
+  font-size: 12px;
 }
 
 .welcome {
-  text-align: center;
-  margin-top: 12vh;
-  color: #606266;
+  max-width: 660px;
+  margin: 6vh auto 0;
+  padding: 0 2px;
 }
 
 .welcome h2 {
-  color: #303133;
+  margin: 0 0 8px;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+}
+
+.welcome p {
+  max-width: 600px;
+  margin: 0;
+  color: var(--app-text-muted);
+  font-size: 13.5px;
+  line-height: 1.8;
 }
 
 .examples {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 12px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
   margin-top: 24px;
 }
 
-.examples .el-button + .el-button {
-  margin-left: 0;
+.example {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+  background: var(--app-surface);
+  color: var(--app-text-secondary);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
 }
 
-.input-area {
+.example:hover {
+  border-color: var(--app-accent);
+  background: var(--app-accent-soft);
+  color: var(--app-accent);
+}
+
+.example-arrow {
+  flex-shrink: 0;
+  color: var(--app-text-faint);
+  font-size: 14px;
+  transition: color 0.15s ease, transform 0.15s ease;
+}
+
+.example:hover .example-arrow {
+  color: var(--app-accent);
+  transform: translateX(2px);
+}
+
+.composer-area {
+  flex-shrink: 0;
+  padding: 12px clamp(24px, 1.5vw, 44px) 20px;
+  background: linear-gradient(180deg, rgba(245, 246, 248, 0) 0%, var(--app-bg) 34%);
+}
+
+.composer {
   display: flex;
   align-items: flex-end;
-  gap: 12px;
-  padding: 16px 10% 24px;
+  gap: 8px;
+  width: 100%;
+  max-width: clamp(860px, 55vw, 980px);
+  margin: 0 auto;
+  padding: 8px 8px 8px 10px;
+  border: 1px solid var(--app-border);
+  border-radius: var(--app-radius-lg);
+  background: var(--app-surface);
+  box-shadow: var(--app-shadow-sm);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.composer:focus-within {
+  border-color: var(--app-accent);
+  box-shadow: 0 0 0 3px var(--app-accent-soft);
+}
+
+.composer-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.composer-input :deep(.el-textarea__inner) {
+  min-height: 44px !important;
+  padding: 6px 2px;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  font-size: 14px;
+  line-height: 1.7;
+  resize: none;
+}
+
+.composer-input :deep(.el-textarea__inner:focus),
+.composer-input :deep(.el-textarea__inner:hover) {
+  box-shadow: none;
+}
+
+.send-btn {
+  flex-shrink: 0;
+  height: 36px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+
+.sidebar-mask {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  .sidebar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    z-index: 50;
+    width: 284px;
+    max-width: 86vw;
+    transform: translateX(-100%);
+    transition: transform 0.2s ease;
+  }
+
+  .sidebar.open {
+    transform: translateX(0);
+    box-shadow: 0 16px 48px rgba(16, 24, 40, 0.18);
+  }
+
+  .sidebar-close,
+  .sidebar-toggle {
+    display: inline-flex;
+  }
+
+  .sidebar .sidebar-close {
+    display: inline-flex;
+  }
+
+  .sidebar-mask {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    background: rgba(16, 24, 40, 0.36);
+  }
+
+  .header {
+    height: 60px;
+    padding: 0 16px;
+  }
+
+  .messages {
+    padding: 20px 16px 8px;
+  }
+
+  .composer-area {
+    padding: 10px 16px 14px;
+  }
+
+  .welcome {
+    margin-top: 3vh;
+  }
+
+  .examples {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 680px) {
+  .scope-label {
+    display: none;
+  }
+
+  .scope-select {
+    width: 150px;
+  }
+
+  .action-label {
+    display: none;
+  }
+
+  .header-button {
+    padding: 0 7px;
+  }
+
+  .header-right {
+    gap: 6px;
+  }
+
+  .header-divider {
+    display: none;
+  }
+}
+
+@media (max-width: 520px) {
+  .header {
+    padding: 0 10px;
+    gap: 8px;
+  }
+
+  .header-left {
+    gap: 8px;
+  }
+
+  .scope-select {
+    width: 132px;
+  }
+
+  .messages {
+    padding: 16px 12px 8px;
+  }
+
+  .welcome h2 {
+    font-size: 19px;
+  }
+
+  .composer-area {
+    padding: 8px 10px 12px;
+  }
+
+  .composer {
+    gap: 6px;
+    padding: 6px 6px 6px 8px;
+  }
+
+  .send-btn {
+    padding: 0 10px;
+  }
+}
+
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity 0.18s ease;
+}
+
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
 }
 </style>

@@ -61,6 +61,12 @@ test('fenced code blocks keep newlines and indentation', () => {
   assert.doesNotMatch(html, /<p><code>/)
 })
 
+test('tables are wrapped so narrow screens can scroll them', () => {
+  const html = renderMarkdown('| 阶段 | 目标 |\n| --- | --- |\n| 召回 | 扩大候选 |')
+  assert.match(html, /<div class="table-scroll"><table>/)
+  assert.match(html, /<\/table><\/div>/)
+})
+
 test('normalizeFencedCode is a no-op without fences', () => {
   assert.equal(normalizeFencedCode('普通文本'), '普通文本')
   assert.equal(normalizeFencedCode('a\n\nb'), 'a\n\nb')

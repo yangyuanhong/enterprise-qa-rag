@@ -13,6 +13,7 @@ CREATE DATABASE IF NOT EXISTS db_enterprise_qa
 USE db_enterprise_qa;
 
 -- 按依赖关系倒序删除，方便重复执行
+DROP TABLE IF EXISTS t_wechat_preference;
 DROP TABLE IF EXISTS t_chat_message;
 DROP TABLE IF EXISTS t_chat_session;
 DROP TABLE IF EXISTS t_integration_import;
@@ -175,6 +176,25 @@ CREATE TABLE t_integration_import (
     KEY idx_integration_file_hash (file_hash),
     KEY idx_integration_doc_id (doc_id)
 ) ENGINE = InnoDB COMMENT = '集成导入幂等记录';
+
+-- -------------------------------------------------------------
+-- 微信持久偏好表（T22）：只保存名字/回复语言/回复格式三类有界值
+-- subject_key 是“集成安装/绑定账号 + WeChat bot 账号 + 发送者 + 会话范围”的 SHA-256
+-- 不保存聊天原文、附件、文档片段或旧 profile 历史
+-- -------------------------------------------------------------
+CREATE TABLE t_wechat_preference (
+    id          INT          NOT NULL AUTO_INCREMENT COMMENT '主键',
+    client_name VARCHAR(64)  NOT NULL COMMENT '集成凭据名称（安装隔离）',
+    subject_key CHAR(64)     NOT NULL COMMENT '安装/绑定账号 + bot 账号 + 发送者 + 会话范围的 SHA-256',
+    pref_key    VARCHAR(32)  NOT NULL COMMENT 'name / reply_language / reply_format',
+    pref_value  VARCHAR(64)  NOT NULL COMMENT '已校验、有界的偏好值',
+    created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    updated_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_wechat_pref_subject_key (client_name, subject_key, pref_key),
+    KEY idx_wechat_pref_subject (client_name, subject_key)
+) ENGINE = InnoDB COMMENT = '微信显式持久偏好（不含聊天/附件内容）';
 
 -- -------------------------------------------------------------
 -- 会话表：用户的一次对话

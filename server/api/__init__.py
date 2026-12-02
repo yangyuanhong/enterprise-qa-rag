@@ -11,6 +11,7 @@ from api.chat import chat_bp
 from api.search import search_bp
 from api.image import image_bp
 from api.integration import integration_bp
+from api.hermes_model_settings import hermes_model_settings_bp
 from api.model_settings import model_settings_bp
 from api.voice import voice_bp
 
@@ -32,4 +33,6 @@ def register_blueprints(app):
     app.register_blueprint(image_bp, url_prefix="/api/images")
     app.register_blueprint(integration_bp, url_prefix="/api/integration")
     app.register_blueprint(model_settings_bp, url_prefix="/api/model-settings")
+    app.register_blueprint(
+        hermes_model_settings_bp, url_prefix="/api/model-settings/hermes")
     app.register_blueprint(voice_bp, url_prefix="/api/voice")

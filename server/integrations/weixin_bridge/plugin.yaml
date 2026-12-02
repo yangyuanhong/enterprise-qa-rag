@@ -1,5 +1,5 @@
 name: enterprise-kb-weixin-bridge
-version: "1.0.0"
+version: "1.1.0"
 kind: standalone
 description: >
   Bridges Weixin (WeChat) incoming image/document attachments from the Hermes
@@ -59,6 +59,10 @@ optional_env:
     description: "Per-request timeout to EnterpriseQABase in seconds (default 30)"
     prompt: "Request timeout in seconds"
     password: false
+  - name: KB_BRIDGE_SUMMARY_TIMEOUT_SECONDS
+    description: "Timeout for the local KB summary request in seconds (default 60)"
+    prompt: "Local KB summary timeout in seconds"
+    password: false
   - name: KB_BRIDGE_MAX_ATTACHMENTS
     description: "Maximum attachments imported from a single message (default 20)"
     prompt: "Maximum attachments per message"
@@ -98,4 +102,36 @@ optional_env:
   - name: KB_BRIDGE_RESOURCE_LEASE_TTL_SECONDS
     description: "TTL for a WeChat local-model lease if post_llm_call cannot release it (default 300)"
     prompt: "Local-model lease TTL seconds"
+    password: false
+  - name: KB_BRIDGE_ONLINE_MODE
+    description: "Isolated online profile: deny KB/tools, answer explicit local-KB questions itself (default off)"
+    prompt: "Is this the isolated online WeChat profile? (1/true/on)"
+    password: false
+  - name: KB_BRIDGE_REQUIRE_ONLINE_PROFILE
+    description: "Default profile policy: refuse WeChat locally if the isolated online profile is missing (default off)"
+    prompt: "Refuse WeChat on the default profile? (1/true/on)"
+    password: false
+  - name: KB_BRIDGE_ONLINE_PROFILE
+    description: "Profile name the default bridge accepts as the routed WeChat runtime (default off/empty)"
+    prompt: "Online profile name"
+    password: false
+  - name: KB_BRIDGE_ALLOW_ONLINE_EXCERPTS
+    description: "Tripwire only: cloud excerpt injection is not implemented and remains blocked (default off)"
+    prompt: "Allow cloud excerpts? (unsupported; keep off)"
+    password: false
+  - name: KB_BRIDGE_MEMORY_ENABLED
+    description: "Explicit remember/update/list/forget of bounded name/language/format preferences (default on when the bridge is enabled)"
+    prompt: "Enable explicit WeChat persistent preferences? (1/true/on)"
+    password: false
+  - name: KB_BRIDGE_MEMORY_TIMEOUT_SECONDS
+    description: "Per-request timeout for the preference API in seconds (default 5)"
+    prompt: "Preference API timeout in seconds"
+    password: false
+  - name: KB_BRIDGE_MEMORY_CONTEXT_TTL_SECONDS
+    description: "How long an injected preference block may be reused before re-reading (default 15)"
+    prompt: "Preference context cache TTL seconds"
+    password: false
+  - name: KB_BRIDGE_ACCOUNT_ID
+    description: "Trusted WeChat bot account id for preference isolation (falls back to WEIXIN_ACCOUNT_ID)"
+    prompt: "WeChat account id (optional)"
     password: false

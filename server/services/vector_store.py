@@ -180,6 +180,15 @@ class VectorStore:
         }
 
     @classmethod
+    def get_chunk_metadata(cls, ids: Sequence[str]) -> dict[str, dict]:
+        """Read metadata only, without loading document text."""
+        ids = list(dict.fromkeys(str(value) for value in ids if value))
+        if not ids:
+            return {}
+        result = cls.get().get(ids=ids, include=["metadatas"])
+        return dict(zip(result.get("ids") or [], result.get("metadatas") or []))
+
+    @classmethod
     def get_chunks(cls, chunk_ids: Sequence[str]) -> dict[str, dict]:
         """按稳定 chunk_id 批量读取片段；不存在的 ID 不会出现在结果中。
 

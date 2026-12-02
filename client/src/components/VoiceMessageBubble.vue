@@ -182,7 +182,7 @@ function onContextMenu(event: MouseEvent) {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: rgba(255, 255, 255, 0.94);
+  color: var(--app-text-secondary);
   font-size: 14px;
 }
 
@@ -193,7 +193,7 @@ function onContextMenu(event: MouseEvent) {
   border: none;
   border-radius: 50%;
   background: transparent;
-  color: rgba(255, 255, 255, 0.94);
+  color: var(--app-text-muted);
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
@@ -208,13 +208,13 @@ function onContextMenu(event: MouseEvent) {
 .voice-menu-trigger:hover,
 .voice-menu-trigger:focus-visible,
 .voice-menu-trigger[aria-expanded='true'] {
-  background: rgba(255, 255, 255, 0.18);
-  color: #fff;
+  background: var(--app-surface-hover);
+  color: var(--app-text);
   outline: none;
 }
 
 .voice-menu-trigger:focus-visible {
-  box-shadow: 0 0 0 2px #fff;
+  box-shadow: 0 0 0 2px var(--app-accent);
 }
 
 .voice-menu-wrap {
@@ -229,18 +229,19 @@ function onContextMenu(event: MouseEvent) {
   z-index: 3000;
   min-width: 120px;
   padding: 4px;
-  background: #fff;
-  border-radius: 6px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  background: var(--app-surface);
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(16, 24, 40, 0.14);
 }
 
 .voice-menu-item {
   width: 100%;
   padding: 7px 12px;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--app-radius-sm);
   background: transparent;
-  color: #303133;
+  color: var(--app-text);
   font-size: 13px;
   text-align: left;
   cursor: pointer;
@@ -248,18 +249,19 @@ function onContextMenu(event: MouseEvent) {
 
 .voice-menu-item:hover,
 .voice-menu-item:focus-visible {
-  background: #ecf5ff;
-  color: #409eff;
+  background: var(--app-accent-soft);
+  color: var(--app-accent);
   outline: none;
 }
 
-/* 展开的转写是次级信息：用更深的半透明面板与白字区分主行，并保证正文对比度 */
+/* 展开的转写是次级信息：用浅色面板与正文区分主行，并保证对比度 */
 .voice-transcript {
   margin: 6px 0 0;
   padding: 8px 10px;
-  border-radius: 10px;
-  background: rgba(0, 0, 0, 0.24);
-  color: rgba(255, 255, 255, 0.98);
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+  background: var(--app-surface-muted);
+  color: var(--app-text-secondary);
   font-size: 14px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -272,12 +274,12 @@ function onContextMenu(event: MouseEvent) {
   align-items: center;
   gap: 8px;
   padding: 0 4px;
-  color: #fff;
+  color: var(--app-text-secondary);
   font-size: 14px;
 }
 
 .voice-state-failed {
-  color: #ffd6d6;
+  color: var(--app-danger);
 }
 
 /* 窄屏仍保持图标/时长/省略号同一行，并放大两个触控目标 */

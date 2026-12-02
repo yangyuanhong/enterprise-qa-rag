@@ -93,7 +93,7 @@ const assistantVoice = computed<{ id: number; audio: VoiceAudio } | null>(() => 
 <template>
   <div class="message" :class="message.role">
     <el-avatar
-      :size="36"
+      :size="32"
       :icon="message.role === 'user' ? 'UserFilled' : 'Service'"
       :class="message.role === 'user' ? 'avatar-user' : 'avatar-bot'"
     />
@@ -191,6 +191,7 @@ const assistantVoice = computed<{ id: number; audio: VoiceAudio } | null>(() => 
 <style scoped>
 .message {
   display: flex;
+  align-items: flex-start;
   gap: 12px;
   margin-bottom: 24px;
 }
@@ -200,34 +201,42 @@ const assistantVoice = computed<{ id: number; audio: VoiceAudio } | null>(() => 
 }
 
 .avatar-user {
-  background: #409eff;
   flex-shrink: 0;
+  background: var(--app-accent);
+  color: #fff;
 }
 
 .avatar-bot {
-  background: #67c23a;
   flex-shrink: 0;
+  background: var(--app-surface-muted);
+  border: 1px solid var(--app-border);
+  color: var(--app-text-secondary);
 }
 
 .bubble-wrap {
-  max-width: 75%;
+  max-width: min(76%, 680px);
   min-width: 0;
 }
 
 .bubble {
-  padding: 10px 14px;
-  border-radius: 8px;
-  line-height: 1.7;
+  padding: 11px 15px;
+  border: 1px solid var(--app-border);
+  border-radius: 12px 12px 12px 4px;
+  background: var(--app-surface);
+  color: var(--app-text);
+  font-size: 14px;
+  line-height: 1.75;
   word-break: break-word;
-  background: #fff;
-  border: 1px solid #ebeef5;
+  box-shadow: var(--app-shadow-sm);
 }
 
 .message.user .bubble {
-  background: #409eff;
-  border-color: #409eff;
-  color: #fff;
+  border-color: #dfe4ec;
+  border-radius: 12px 12px 4px 12px;
+  background: #eef2f8;
+  color: var(--app-text);
   white-space: pre-wrap;
+  box-shadow: none;
 }
 
 /* 用户语音气泡贴合“图标 + 时长 + 省略号”，不再额外套一层固定宽度的内层控件 */
@@ -248,10 +257,10 @@ const assistantVoice = computed<{ id: number; audio: VoiceAudio } | null>(() => 
 }
 
 .thinking {
-  color: #909399;
   display: flex;
   align-items: center;
   gap: 6px;
+  color: var(--app-text-muted);
 }
 
 .status-note {
@@ -264,11 +273,11 @@ const assistantVoice = computed<{ id: number; audio: VoiceAudio } | null>(() => 
 }
 
 .status-note.cancelled {
-  color: #b88230;
+  color: var(--app-warning);
 }
 
 .status-note.failed {
-  color: #f56c6c;
+  color: var(--app-danger);
 }
 
 .markdown :deep(p) {
@@ -279,33 +288,101 @@ const assistantVoice = computed<{ id: number; audio: VoiceAudio } | null>(() => 
   margin-bottom: 0;
 }
 
+.markdown :deep(h1),
+.markdown :deep(h2),
+.markdown :deep(h3),
+.markdown :deep(h4) {
+  margin: 16px 0 8px;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.markdown :deep(h1:first-child),
+.markdown :deep(h2:first-child),
+.markdown :deep(h3:first-child) {
+  margin-top: 0;
+}
+
 .markdown :deep(ul),
 .markdown :deep(ol) {
-  margin: 4px 0;
+  margin: 4px 0 8px;
   padding-left: 20px;
 }
 
+.markdown :deep(li + li) {
+  margin-top: 2px;
+}
+
 .markdown :deep(code) {
-  background: #f4f4f5;
   padding: 1px 4px;
-  border-radius: 3px;
-  font-family: Consolas, monospace;
+  border: 1px solid var(--app-border);
+  border-radius: 4px;
+  background: var(--app-surface-muted);
+  font-family: var(--app-font-mono);
+  font-size: 0.92em;
 }
 
 /* 代码块保留换行与缩进，横向过长时滚动而不是折行压成一团 */
 .markdown :deep(pre) {
-  background: #f6f8fa;
-  padding: 12px;
-  border-radius: 6px;
+  margin: 10px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--app-border);
+  border-radius: var(--app-radius);
+  background: #f7f8fa;
   overflow-x: auto;
   white-space: pre;
 }
 
 .markdown :deep(pre code) {
-  background: transparent;
   padding: 0;
-  border-radius: 0;
+  border: none;
+  background: transparent;
   white-space: pre;
+}
+
+.markdown :deep(blockquote) {
+  margin: 10px 0;
+  padding: 4px 0 4px 12px;
+  border-left: 3px solid var(--app-accent-soft-strong);
+  color: var(--app-text-secondary);
+}
+
+.markdown :deep(.table-scroll) {
+  max-width: 100%;
+  margin: 10px 0;
+  overflow-x: auto;
+  border: 1px solid var(--app-border);
+  border-radius: var(--app-radius);
+}
+
+.markdown :deep(.table-scroll table) {
+  width: 100%;
+  margin: 0;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.markdown :deep(th),
+.markdown :deep(td) {
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--app-border);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.markdown :deep(th) {
+  background: var(--app-surface-muted);
+  font-weight: 600;
+}
+
+.markdown :deep(tr:last-child td) {
+  border-bottom: none;
+}
+
+.markdown :deep(a) {
+  color: var(--app-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .markdown :deep(a[href^='#cite-']) {
@@ -314,9 +391,10 @@ const assistantVoice = computed<{ id: number; audio: VoiceAudio } | null>(() => 
   padding: 0 4px;
   margin: 0 1px;
   border-radius: 4px;
-  background: #ecf5ff;
-  color: #409eff;
-  font-size: 12px;
+  background: var(--app-accent-soft);
+  color: var(--app-accent);
+  font-size: 11px;
+  font-weight: 600;
   line-height: 18px;
   text-decoration: none;
   vertical-align: super;
@@ -325,28 +403,39 @@ const assistantVoice = computed<{ id: number; audio: VoiceAudio } | null>(() => 
 .sources {
   margin-top: 8px;
   border: none;
-  --el-collapse-header-height: 32px;
+  --el-collapse-header-height: 34px;
   --el-collapse-header-bg-color: transparent;
   --el-collapse-content-bg-color: transparent;
-  --el-collapse-header-text-color: #909399;
+  --el-collapse-header-text-color: var(--app-text-muted);
+  --el-collapse-border-color: transparent;
+}
+
+.sources :deep(.el-collapse-item__header) {
+  font-size: 12.5px;
+  padding-left: 2px;
+}
+
+.sources :deep(.el-collapse-item__wrap) {
+  border-bottom: none;
 }
 
 .source-note {
   margin: 0 0 8px;
   font-size: 12px;
-  line-height: 1.6;
-  color: #909399;
+  line-height: 1.65;
+  color: var(--app-text-muted);
 }
 
 .source-note-warn {
-  color: #b88230;
+  color: var(--app-warning);
 }
 
 .source-item {
-  padding: 8px 10px;
   margin-bottom: 8px;
-  background: #fafafa;
-  border-radius: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+  background: var(--app-surface-muted);
 }
 
 .source-head {
@@ -354,22 +443,29 @@ const assistantVoice = computed<{ id: number; audio: VoiceAudio } | null>(() => 
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
+  margin-bottom: 6px;
+  font-size: 13px;
   font-weight: 600;
-  margin-bottom: 4px;
+}
+
+.source-head > .el-icon {
+  color: var(--app-text-muted);
 }
 
 .source-content {
-  font-size: 13px;
-  color: #606266;
-  white-space: pre-wrap;
-  max-height: 160px;
+  max-height: 180px;
   overflow-y: auto;
+  color: var(--app-text-secondary);
+  font-size: 13px;
+  line-height: 1.7;
+  white-space: pre-wrap;
 }
 
 .source-duplicates {
-  margin-top: 4px;
+  margin-top: 6px;
+  color: var(--app-text-muted);
   font-size: 12px;
-  color: #909399;
+  line-height: 1.6;
   word-break: break-word;
 }
 
@@ -377,7 +473,7 @@ const assistantVoice = computed<{ id: number; audio: VoiceAudio } | null>(() => 
   display: grid;
   gap: 6px;
   margin-bottom: 12px;
-  color: #303133;
+  color: var(--app-text);
   font-size: 13px;
   word-break: break-all;
 }
@@ -385,29 +481,44 @@ const assistantVoice = computed<{ id: number; audio: VoiceAudio } | null>(() => 
 .cite-label {
   display: inline-block;
   min-width: 64px;
-  color: #909399;
+  color: var(--app-text-muted);
 }
 
 .cite-content {
   margin: 0;
-  padding: 12px;
+  padding: 14px;
   max-height: 50vh;
   overflow: auto;
-  background: #fafafa;
-  border: 1px solid #ebeef5;
-  border-radius: 6px;
-  white-space: pre-wrap;
-  word-break: break-word;
+  border: 1px solid var(--app-border);
+  border-radius: var(--app-radius);
+  background: var(--app-surface-muted);
+  color: var(--app-text);
   font-family: inherit;
   font-size: 14px;
-  line-height: 1.7;
-  color: #303133;
+  line-height: 1.75;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .cite-hint {
   margin: 12px 0 0;
   font-size: 12px;
-  line-height: 1.6;
-  color: #909399;
+  line-height: 1.65;
+  color: var(--app-text-muted);
+}
+
+@media (max-width: 640px) {
+  .message {
+    gap: 8px;
+    margin-bottom: 20px;
+  }
+
+  .bubble-wrap {
+    max-width: 86%;
+  }
+
+  .bubble {
+    padding: 10px 12px;
+  }
 }
 </style>

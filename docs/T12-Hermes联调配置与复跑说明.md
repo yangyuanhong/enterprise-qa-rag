@@ -50,13 +50,14 @@ Write-Output "SHA256=$hash"
       "token_sha256": "把上一步 SHA256 粘贴到这里",
       "username": "hermes",
       "kb_ids": [1, 2],
-      "permissions": ["kb:read", "document:read", "document:write", "search", "ask"]
+      "permissions": ["kb:read", "document:read", "document:write", "search", "ask", "memory"]
     }
   ]
 }
 ```
 
-- 只保留需要的权限；不需要问答就删掉 `ask`。
+- 只保留需要的权限；不需要问答就删掉 `ask`，不使用微信显式偏好就删掉 `memory`。
+- `memory` 只允许名字/回复语言/回复格式的显式 CRUD，不授予知识库、文档、检索或问答能力；需要先执行 T22 迁移（见 [T22 安装与验收](T22-微信持久偏好-安装与验收.md)）。
 - `kb_ids` 必填且非空；留空或写 `0` 会配置校验失败。
 - 同一 token 哈希、同一客户端名不能重复。
 - 凭据文件损坏或路径不存在时，`INTEGRATION_ENABLED=1` 会**拒绝启动**（fail closed）。

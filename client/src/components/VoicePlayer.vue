@@ -227,15 +227,15 @@ onBeforeUnmount(() => {
 
 .play-btn {
   flex-shrink: 0;
-  background: #409eff;
-  border-color: #409eff;
+  background: var(--app-accent);
+  border-color: var(--app-accent);
   color: #fff;
 }
 
 .play-btn:hover,
 .play-btn:focus {
-  background: #66b1ff;
-  border-color: #66b1ff;
+  background: var(--app-accent-hover);
+  border-color: var(--app-accent-hover);
   color: #fff;
 }
 
@@ -250,19 +250,19 @@ onBeforeUnmount(() => {
 .voice-track {
   height: 4px;
   border-radius: 2px;
-  background: #ebeef5;
+  background: var(--app-border);
   overflow: hidden;
 }
 
 .voice-bar {
   height: 100%;
   border-radius: 2px;
-  background: #409eff;
+  background: var(--app-accent);
   transition: width 0.15s linear;
 }
 
 .voice-bar.playing {
-  background: #66b1ff;
+  background: var(--app-accent-hover);
 }
 
 /* 助手语音拖动进度：底层保留原进度条，上层是原生 range，复用键盘/读屏语义 */
@@ -306,7 +306,7 @@ onBeforeUnmount(() => {
 
 .voice-seek:focus-visible {
   border-radius: 4px;
-  outline: 2px solid rgba(64, 158, 255, 0.65);
+  outline: 2px solid rgba(36, 91, 214, 0.55);
   outline-offset: 2px;
 }
 
@@ -322,8 +322,8 @@ onBeforeUnmount(() => {
   margin-top: -4px;
   border: 2px solid #fff;
   border-radius: 50%;
-  background: #409eff;
-  box-shadow: 0 0 0 1px #409eff;
+  background: var(--app-accent);
+  box-shadow: 0 0 0 1px var(--app-accent);
 }
 
 .voice-seek::-moz-range-track {
@@ -336,52 +336,52 @@ onBeforeUnmount(() => {
   height: 12px;
   border: 2px solid #fff;
   border-radius: 50%;
-  background: #409eff;
-  box-shadow: 0 0 0 1px #409eff;
+  background: var(--app-accent);
+  box-shadow: 0 0 0 1px var(--app-accent);
 }
 
 .voice-seek:disabled::-webkit-slider-thumb {
-  background: #c0c4cc;
+  background: var(--app-text-faint);
   box-shadow: none;
 }
 
 .voice-seek:disabled::-moz-range-thumb {
-  background: #c0c4cc;
+  background: var(--app-text-faint);
   box-shadow: none;
 }
 
-/* 用户蓝色气泡内的白色系播放器 */
+/* 用户语音气泡是浅色底：播放器保持蓝色强调 + 中性文字 */
 .tone-light .play-btn {
-  background: #fff;
-  border-color: #fff;
-  color: #409eff;
+  background: var(--app-accent);
+  border-color: var(--app-accent);
+  color: #fff;
 }
 
 .tone-light .play-btn:hover,
 .tone-light .play-btn:focus {
-  background: #ecf5ff;
-  border-color: #ecf5ff;
-  color: #409eff;
+  background: var(--app-accent-hover);
+  border-color: var(--app-accent-hover);
+  color: #fff;
 }
 
 .tone-light .voice-track {
-  background: rgba(255, 255, 255, 0.4);
+  background: var(--app-accent-soft-strong);
 }
 
 .tone-light .voice-bar {
-  background: #fff;
+  background: var(--app-accent);
 }
 
 .tone-light .voice-bar.playing {
-  background: #ecf5ff;
+  background: var(--app-accent-hover);
 }
 
 .tone-light .voice-meta {
-  color: rgba(255, 255, 255, 0.85);
+  color: var(--app-text-muted);
 }
 
 .tone-light .voice-error {
-  color: #ffd6d6;
+  color: var(--app-danger);
 }
 
 .voice-meta {
@@ -389,7 +389,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   font-size: 12px;
-  color: #909399;
+  color: var(--app-text-muted);
 }
 
 .voice-duration {
@@ -403,10 +403,10 @@ onBeforeUnmount(() => {
 }
 
 .voice-error {
-  color: #f56c6c;
+  color: var(--app-danger);
 }
 
-/* 用户语音气泡的紧凑形态：去掉轨道/提示和内层白底圆钮，只留图标、时长与外部省略号 */
+/* 用户语音气泡的紧凑形态：只保留播放图标与时长，不显示轨道和“语音”提示 */
 .voice-player.compact {
   gap: 6px;
 }
@@ -417,18 +417,18 @@ onBeforeUnmount(() => {
   padding: 0;
   border: none;
   background: transparent;
-  color: #fff;
+  color: var(--app-accent);
 }
 
 .voice-player.compact .play-btn:hover,
 .voice-player.compact .play-btn:focus {
-  background: rgba(255, 255, 255, 0.16);
+  background: var(--app-accent-soft);
   border-color: transparent;
-  color: #fff;
+  color: var(--app-accent-hover);
 }
 
 .voice-player.compact .play-btn:focus-visible {
-  outline: 2px solid #fff;
+  outline: 2px solid var(--app-accent);
   outline-offset: 2px;
 }
 
@@ -448,7 +448,7 @@ onBeforeUnmount(() => {
 
 .voice-player.compact .voice-meta {
   gap: 0;
-  color: #fff;
+  color: var(--app-text-secondary);
   font-size: 14px;
   line-height: 1.4;
 }

@@ -60,14 +60,24 @@ onBeforeUnmount(() => {
 </template>
 <style scoped>
 .chart-card {
-  background: #fff;
-  border-radius: 8px;
-  padding: 16px 20px;
+  padding: 20px 22px;
+  border: 1px solid var(--app-border);
+  border-radius: var(--app-radius-lg);
+  background: var(--app-surface);
+  box-shadow: var(--app-shadow-sm);
 }
 
 .chart-title {
-  font-size: 15px;
+  margin-bottom: 12px;
+  color: var(--app-text);
+  font-size: 14px;
   font-weight: 600;
-  margin-bottom: 8px;
+  letter-spacing: 0.01em;
+}
+
+@media (max-width: 560px) {
+  .chart-card {
+    padding: 16px;
+  }
 }
 </style>

@@ -1,0 +1,17 @@
+name: wechat-context
+version: "1.0.0"
+description: >
+  WeChat-only request fitting for the local Ollama 4096-token served window.
+  Replaces the long generic system prompt for WeChat requests, keeps the current
+  request and newest dialogue/tool round trip, and preserves TTS MEDIA attachment
+  tags. Non-WeChat requests are returned unchanged. Request-only: persisted history
+  is never modified.
+optional_env:
+  - name: KB_BRIDGE_INPUT_TOKENS
+    description: "Effective Ollama input-token limit for WeChat context fitting (default 2050)"
+    prompt: "Local Ollama input-token limit"
+    password: false
+  - name: KB_BRIDGE_TOOL_TOKENS
+    description: "Tool-schema token reserve for the narrowed WeChat toolset (default 966)"
+    prompt: "WeChat tool-schema token reserve"
+    password: false

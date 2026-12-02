@@ -32,6 +32,7 @@ from models import (
 )
 from services.agent_service import AgentService
 from services.document_service import DocumentService
+from services.evidence import filter_evidence, is_answer_evidence
 from services.index_task import IndexTaskService
 from services.index_version_service import IndexVersionService
 from services.integration_auth import IntegrationPrincipal
@@ -373,6 +374,13 @@ class IntegrationService:
         hits = RetrievalService.search(
             query, kb_id=kb_id, doc_ids=normalized_doc_ids,
             limit=normalized_limit)
+        # Integration callers use these rows as answer evidence.  A TOC/heading
+        # chunk is not evidence even when it scores well, so drop it after scoped
+        # retrieval and before the result limit is applied by the caller.
+        evidence_hits = [
+            hit for hit in hits
+            if is_answer_evidence(hit.content, hit.section)
+        ]
         return {
             "query": query,
             "kb_id": kb_id,
@@ -380,7 +388,7 @@ class IntegrationService:
             "limit": normalized_limit,
             "max_limit": MAX_LIMIT,
             "rerank_enabled": RetrievalService.rerank_enabled(),
-            "results": [hit.to_dict() for hit in hits],
+            "results": [hit.to_dict() for hit in evidence_hits],
         }
 
     @classmethod
@@ -529,6 +537,10 @@ class IntegrationService:
                 item["page"] = page
             excerpts.append(item)
 
+        # A sampled TOC/heading row is not source text for a summary.  Filter after
+        # the same-document/version checks so this can never widen the scope.
+        excerpts = filter_evidence(excerpts)
+
         # 读取期间 active 指针可能已切换；旧版本片段不能冒充当前文档的原文。
         try:
             db.session.refresh(doc)
@@ -545,6 +557,65 @@ class IntegrationService:
             "truncated": len(seqs) < total,
         })
         return base
+
+    @classmethod
+    def _document_chunk_rows(cls, principal, doc_id, *, limit=2048, chunk_ids=None):
+        """Read a bounded active-version snapshot and validate every returned row."""
+        doc = cls._scope_document(principal, doc_id)
+        if doc.status != Document.STATUS_DONE or not doc.active_version_id:
+            return []
+        version = db.session.get(DocumentVersion, doc.active_version_id)
+        if version is None or not version.is_complete:
+            return []
+        total = int(version.expected_chunk_count or 0)
+        if chunk_ids is None:
+            count = min(total, max(1, min(int(limit), 2048)))
+            ids = [IndexVersionService.stable_chunk_id(doc_id, version.version_no, seq)
+                   for seq in range(count)]
+            rows = {key: {"metadata": value}
+                    for key, value in VectorStore.get_chunk_metadata(ids).items()}
+        else:
+            if not isinstance(chunk_ids, (list, tuple)) or len(chunk_ids) > 8:
+                raise IntegrationError("片段数量不能超过8", "invalid_request")
+            ids = list(dict.fromkeys(chunk_ids))
+            for key in ids:
+                match = re.fullmatch(rf"{doc_id}:v{version.version_no}:c(\d+)", str(key))
+                if not match or int(match[1]) >= total:
+                    raise IntegrationError("片段不在当前文档版本内", "scope_denied", 403)
+            rows = VectorStore.get_chunks(ids)
+        validated = []
+        for key in ids:
+            row = rows.get(key) or {}
+            meta = row.get("metadata") or {}
+            if (str(meta.get("doc_id")) != str(doc_id) or meta.get("ver_key") != version.ver_key
+                    or meta.get("chunk_id") != key):
+                continue
+            item = {"chunk_id": key, "seq": int(key.rsplit(":c", 1)[1]),
+                    "section": str(meta.get("section") or "")[:200],
+                    "page": meta.get("page", meta.get("page_number", ""))}
+            if chunk_ids is not None:
+                item.update(doc_id=doc_id, content=str(row.get("content") or "")[:400])
+            validated.append(item)
+        try:
+            db.session.refresh(doc)
+            db.session.refresh(version)
+        except Exception:
+            db.session.rollback()
+            return []
+        if (doc.active_version_id != version.id or not version.is_complete
+                or doc.status != Document.STATUS_DONE or not principal.allows_kb(doc.kb_id)):
+            return []
+        return validated
+
+    @classmethod
+    def document_chunk_index(cls, principal, doc_id: int, limit: int = 2048) -> list[dict]:
+        """Authorized metadata-only index of the active document version."""
+        return cls._document_chunk_rows(principal, doc_id, limit=limit)
+
+    @classmethod
+    def document_chunk_contents(cls, principal, doc_id: int, chunk_ids: list[str]) -> list[dict]:
+        """Read content for at most eight explicitly selected active-version chunks."""
+        return cls._document_chunk_rows(principal, doc_id, chunk_ids=chunk_ids)
 
     # ------------------------------------------------------------------
     # 导入 / 受控上传 / 可信收件目录

@@ -220,17 +220,19 @@ onMounted(async () => {
     </div>
 
     <el-table v-loading="loading" :data="list" stripe>
-      <el-table-column prop="id" label="ID" width="70" />
-      <el-table-column prop="file_name" label="文件名" min-width="180" show-overflow-tooltip />
-      <el-table-column prop="kb_name" label="知识库" width="120" />
-      <el-table-column label="类型" width="80">
-        <template #default="{ row }">{{ row.file_type.toUpperCase() }}</template>
+      <el-table-column prop="id" label="ID" width="60" />
+      <el-table-column label="文件" min-width="200">
+        <template #default="{ row }">
+          <div class="file-cell">
+            <span class="file-name" :title="row.file_name">{{ row.file_name }}</span>
+            <span class="file-meta">
+              {{ row.file_type.toUpperCase() }} · {{ formatSize(row.file_size) }} · {{ row.chunk_count }} 片段
+            </span>
+          </div>
+        </template>
       </el-table-column>
-      <el-table-column label="大小" width="100">
-        <template #default="{ row }">{{ formatSize(row.file_size) }}</template>
-      </el-table-column>
-      <el-table-column prop="chunk_count" label="片段数" width="80" />
-      <el-table-column label="任务" width="210">
+      <el-table-column prop="kb_name" label="知识库" width="104" />
+      <el-table-column label="任务" width="200">
         <template #default="{ row }">
           <!-- T05：同一文档最多一个未完成任务，这里显示最近任务的代次和尝试次数 -->
           <div v-if="row.task" class="task-cell">
@@ -245,7 +247,7 @@ onMounted(async () => {
           <span v-else class="task-meta">无任务</span>
         </template>
       </el-table-column>
-      <el-table-column label="状态" width="240">
+      <el-table-column label="状态" width="210">
         <template #default="{ row }">
           <!-- 标签和进度放在同一行，进度过长时省略显示，鼠标悬停看全文 -->
           <div class="status-cell">
@@ -265,8 +267,8 @@ onMounted(async () => {
           </div>
         </template>
       </el-table-column>
-      <el-table-column prop="created_at" label="上传时间" width="170" />
-      <el-table-column label="操作" width="220" fixed="right">
+      <el-table-column prop="created_at" label="上传时间" width="150" />
+      <el-table-column label="操作" width="180">
         <template #default="{ row }">
           <!-- 处理中不能重建或删除：后台任务会和这些操作冲突 -->
           <el-button link type="primary" @click="openTaskDialog(row)">任务</el-button>
@@ -299,7 +301,7 @@ onMounted(async () => {
         </el-form-item>
         <el-form-item label="文件">
           <el-upload drag :show-file-list="false" :before-upload="beforeUpload" :accept="ACCEPT" style="width: 100%">
-            <el-icon :size="40" color="#c0c4cc"><UploadFilled /></el-icon>
+            <el-icon :size="40" color="var(--app-text-faint)"><UploadFilled /></el-icon>
             <div v-if="uploadFile" class="upload-name">{{ uploadFile.name }}</div>
             <div v-else>将文件拖到此处，或 <em>点击选择</em></div>
             <template #tip>
@@ -376,14 +378,36 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.file-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--app-text);
+  font-weight: 500;
+}
+
+.file-meta {
+  color: var(--app-text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 .upload-name {
-  color: #409eff;
+  color: var(--app-accent);
   word-break: break-all;
 }
 
 .upload-tip {
   font-size: 12px;
-  color: #909399;
+  line-height: 1.6;
+  color: var(--app-text-muted);
 }
 
 .status-cell {
@@ -409,7 +433,7 @@ onMounted(async () => {
   white-space: nowrap;
   text-overflow: ellipsis;
   font-size: 12px;
-  color: #909399;
+  color: var(--app-text-muted);
 }
 
 .task-cell {
@@ -422,13 +446,13 @@ onMounted(async () => {
 
 .task-meta {
   font-size: 12px;
-  color: #909399;
+  color: var(--app-text-muted);
 }
 
 .task-error {
   margin-top: 2px;
   font-size: 12px;
-  color: #f56c6c;
+  color: var(--app-danger);
   word-break: break-all;
 }
 </style>

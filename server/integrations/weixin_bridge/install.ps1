@@ -27,19 +27,20 @@ if (!($lines -match '^KB_INTEGRATION_TOKEN=\s*\S')) {
     $lines += "KB_INTEGRATION_TOKEN=$token"
 }
 $lines = @($lines | Where-Object {
-    $_ -notmatch '^(KB_BRIDGE_ENABLED|KB_BRIDGE_KB_ID|KB_API_BASE_URL|KB_BRIDGE_MCP_NAMESPACE)='
+    $_ -notmatch '^(KB_BRIDGE_ENABLED|KB_BRIDGE_KB_ID|KB_API_BASE_URL|KB_BRIDGE_MCP_NAMESPACE|KB_BRIDGE_MEMORY_ENABLED)='
 })
 $lines += @(
     'KB_BRIDGE_ENABLED=1'
     "KB_BRIDGE_KB_ID=$KnowledgeBaseId"
     "KB_API_BASE_URL=$ApiBaseUrl"
     "KB_BRIDGE_MCP_NAMESPACE=$McpNamespace"
+    'KB_BRIDGE_MEMORY_ENABLED=1'
 )
 [IO.File]::WriteAllLines($envPath, [string[]]$lines, [Text.UTF8Encoding]::new($false))
 
 $pluginDir = Join-Path $hermesDir 'plugins/enterprise-kb-weixin-bridge'
 New-Item -ItemType Directory -Force -Path $pluginDir | Out-Null
-foreach ($file in '__init__.py', 'bridge.py', 'followup.py', 'reply_guard.py', 'ocr_response.py', 'tts_guard.py', 'plugin.yaml') {
+foreach ($file in '__init__.py', 'bridge.py', 'followup.py', 'memory.py', 'online_guard.py', 'online_profile.py', 'reply_guard.py', 'ocr_response.py', 'tts_guard.py', 'plugin.yaml') {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $pluginDir -Force
 }
 $nativeDir = Join-Path $env:LOCALAPPDATA 'hermes'

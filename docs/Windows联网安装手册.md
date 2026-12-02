@@ -243,14 +243,14 @@ $python = (Resolve-Path 'server/.venv/Scripts/python.exe').Path
 $token = & $python -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
-在 PowerShell 中，用下方命令计算哈希并创建凭据。按提示输入专用账号和上一步记录的实际知识库 ID。只保留实际需要的权限，不需要问答就去掉 `ask`；`kb_ids` 至少一个且不能为 0。服务端只保存 token 的 SHA-256。
+在 PowerShell 中，用下方命令计算哈希并创建凭据。按提示输入专用账号和上一步记录的实际知识库 ID。只保留实际需要的权限，不需要问答就去掉 `ask`；不使用微信持久偏好就去掉 `memory`（该权限只允许名字/回复语言/回复格式的 CRUD，不授予知识库能力）。`kb_ids` 至少一个且不能为 0。服务端只保存 token 的 SHA-256。
 
 ```powershell
 $sha = $token | & $python -c "import hashlib,sys; print(hashlib.sha256(sys.stdin.read().strip().encode()).hexdigest())"
 $userName = Read-Host '集成账号用户名'
 $kbId = [int](Read-Host '允许访问的实际知识库 ID')
 if (Test-Path 'server/integration_credentials.json') { throw '已有凭据文件，请保留并按联调说明添加客户端' }
-$credentials = @{clients=@(@{name='hermes-local'; token_sha256=$sha; username=$userName; kb_ids=@($kbId); permissions=@('kb:read','document:read','document:write','search','ask')})} | ConvertTo-Json -Depth 6
+$credentials = @{clients=@(@{name='hermes-local'; token_sha256=$sha; username=$userName; kb_ids=@($kbId); permissions=@('kb:read','document:read','document:write','search','ask','memory')})} | ConvertTo-Json -Depth 6
 [IO.File]::WriteAllText((Join-Path $root 'server/integration_credentials.json'), $credentials, [Text.UTF8Encoding]::new($false))
 New-Item -ItemType Directory -Path 'server/integration_inbox' -Force
 ```
@@ -360,6 +360,33 @@ $hermesDir = (Resolve-Path .\runtime\hermes).Path
 
 附件的实际落盘位置和消息 ID 需要用该客户的 Hermes 网关验证，并依次检查 `document_import` 返回排队任务、`document_status` 显示完成，以及微信能问到新资料。[附件测试步骤](T12-Hermes联调配置与复跑说明.md#4-附件传输流程)
 
+### 微信持久偏好（T22）
+
+微信只支持显式的名字、回复语言、回复格式三类偏好，保存在项目 MySQL，不保存聊天原文、附件或旧
+profile 历史。命令由桥接插件本机处理，不进入模型；在线 profile 只注入本轮允许的偏好数据，并
+**保留现有 `deepseek-flash` 模型配置**（不因 T22 重置 profile 或历史）。
+
+已有数据库先执行 [T22 迁移](../server/sql/migrations/20261209_t22_wechat_preference_up.sql)，
+并确认集成凭据的 `permissions` 含 `memory`（全新 `init.sql` 已自带表）。随后只复制插件文件到默认
+profile 和现有 `wechat-online` profile：
+
+```powershell
+$plugin = (Resolve-Path 'server/integrations/weixin_bridge').Path
+foreach ($target in @(
+    'runtime/hermes/plugins/enterprise-kb-weixin-bridge',
+    'runtime/hermes/profiles/wechat-online/plugins/enterprise-kb-weixin-bridge')) {
+    New-Item -ItemType Directory -Force $target | Out-Null
+    foreach ($file in '__init__.py','bridge.py','followup.py','memory.py','online_guard.py',
+                      'reply_guard.py','ocr_response.py','tts_guard.py','plugin.yaml') {
+        Copy-Item (Join-Path $plugin $file) $target -Force
+    }
+}
+```
+
+不要为了本功能执行 `online_profile.py install --force-config`。重启/重载网关后在微信私聊发送
+`记住我叫张三`、`查看我的偏好`、`忘记我的名字` 验收。完整步骤、回滚和安全边界见
+[T22 安装与验收](T22-微信持久偏好-安装与验收.md)。
+
 ### 重载网关
 
 修改 Hermes 的 `config.yaml` 或 `.env`（STT、TTS、平台回显、桥接 KB ID、MCP）后都要重载：
@@ -379,6 +406,7 @@ $hermesDir = (Resolve-Path .\runtime\hermes).Path
 4. 单独发一个文档：收到中文入库回执；`document_status` 到 `indexed` 后再问新资料。
 5. 发一条语音：转写文字作为用户消息参与回答，不出现独立的 `🎙️ "…"` 回显；明确要求语音回复时收到中文 Edge TTS 语音，且没有 TTS 英文错误。
 6. 启用本地 Ollama 保活时，两次请求后用 `ollama ps` 确认模型仍在 2 分钟窗口内。
+7. 启用 T22 后，私聊发送 `记住我叫张三`、`记住用英文回复`、`查看我的偏好`、`忘记我的名字`，确认都由桥接本机回复；换一个发送者或群读不到该偏好。
 
 | 问题 | 处理 |
 | --- | --- |
@@ -390,6 +418,11 @@ $hermesDir = (Resolve-Path .\runtime\hermes).Path
 | 语音消息仍出现独立 `🎙️ "…"` 回显 | stock Hermes 只支持全局 `stt.echo_transcripts: false`；按平台键需要本地补丁，升级后要重新应用并重载网关。 |
 | 中文 TTS 无音频或 `NoAudioReceived` | 确认 `tts.provider=edge` 且 `tts.edge.voice=zh-CN-XiaoxiaoNeural`，再重载网关。 |
 | 微信图片回复被拆成多条 | 短结果应合并为一条；检查是否超过 `KB_BRIDGE_OCR_MESSAGE_LIMIT`（默认 2000），以及是否只运行了一个网关。 |
+| 微信偏好命令提示“没有记忆权限” | 集成凭据的 `permissions` 没有 `memory`；追加后重启后端，或按 [T22](T22-微信持久偏好-安装与验收.md) 重新生成凭据。 |
+| 微信偏好命令提示“存储不可用” | 确认已执行 T22 up 迁移且后端连的是同一数据库；未迁移时不要删表或手工造表。 |
+| 微信说“不能保存偏好/需要 write 工具” | 说明命令被送到了模型。确认 `memory.py` 已同步到 default 和 `wechat-online` 两个插件目录并重载网关；`记住/以后叫我/我叫什么/忘记` 应在本地直接回复。 |
+| 语音说“记住/我叫什么”仍被模型回答 | 语音转写后由 `pre_llm_call` 拦截；确认 `bridge.py` 和 `memory.py` 都是最新版本并重载网关。空状态应回“还没有告诉过我”，已存状态才回名字。 |
+| 在线 profile 模型被意外改动 | T22 部署只复制插件文件，不运行 `online_profile.py install --force-config`；核对 `profiles/wechat-online/config.yaml` 的 `model.default` 仍为 `deepseek-flash`（或客户原有显式值）。 |
 | 微信插件克隆超时或连接重置 | 先确认客户机能访问 GitHub，再重试微信插件安装。本机原生 Hermes CLI 已装成，但插件曾因网络失败。此时可先完成 Web 与 MCP 验收。 |
 
 交付时分别记录软件安装、模型下载、Web 验收和微信联调耗时，后续以同配置客户机的实际结果估算工时。
