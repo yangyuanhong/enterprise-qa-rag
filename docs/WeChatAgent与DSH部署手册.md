@@ -6,7 +6,7 @@
 >
 > 文档性质：这是**部署与验收手册**，不是自动化安装脚本。本文不代替现场变更审批，不包含任何真实昵称、微信号、私聊 ID、Speaker ID、API Key、cookie、聊天记录或运行日志。
 >
-> 本次编写状态：只做了仓库代码、公开文档和参考机路径的只读核对；**没有**执行安装、账号登录、数据库迁移、服务重启、真实微信发送、声音复刻或付费合成。所有“参考机观测”只用于说明路径和版本，不构成客户现场已验证。
+> 本次修订状态：只读核对了仓库代码、公开文档和参考机路径，并执行了第 10.1 节的仓库内离线单测；**没有**执行安装、账号登录、数据库迁移、服务重启、真实微信发送、声音复刻或付费合成。所有“参考机观测”只用于说明路径和版本，不构成客户现场已验证。
 
 ## 0. 先看结论
 
@@ -38,7 +38,7 @@
 | 语音识别 API | **1.6.0** | 0.4.6 安装包预置，默认关闭；与本文 TTS 不是一回事 |
 | 本仓库后端 | 当前交付版本 | Python 3.12、Flask/waitress、MySQL 8、ffmpeg |
 | 后端监听 | **127.0.0.1:5000** | 只允许回环；不要暴露到公网或局域网 |
-| 数据库增量 | **仅 T22、T27、T28、T29** | 已有库按顺序执行；全新库用 `init.sql` |
+| 数据库增量 | **T22、T27、T28、T29（完整功能）** | 已有库按顺序执行；只做文字查库/偏好时 T27–T29 可跳过；全新库用 `init.sql` |
 
 ### 0.3 三个最容易混的点
 
@@ -48,7 +48,7 @@
 
 ### 0.4 本次“未验证”清单
 
-以下项目必须在客户现场逐项验收，不能因为本文有命令就视为已通过：
+以下为现场验收清单；第 12.3 节只做摘要，不重复逐项。不能因为本文有命令就视为已通过：
 
 - [ ] WeChatAgent 0.4.6 的全新安装、匹配 4.2.0.12 客户端启动、单账号登录
 - [ ] 独立测试号的微信数据库连接验证和读取/发送诊断
@@ -56,9 +56,10 @@
 - [ ] `integration_credentials.json` 的实际 ACL、DSH 进程读取权限
 - [ ] DSH 桌面 profile 的插件 `inspect/install/verify` 和重启加载
 - [ ] 私聊白名单、工作模式、原生 Hook 健康、账号绑定
+- [ ] 女娲 Skill 安装、人格卡生成与私聊绑定
 - [ ] `查知识库`、个人信息、生图/图生图/结果查询的真实私聊回合
 - [ ] 原生图片、链接回退、文本/图片服务器回执
-- [ ] 豆包声音复刻 `status=2`、试听、首次正式合成计费
+- [ ] 豆包声音复刻 `status=2/4`、试听、首次正式合成计费
 - [ ] WeChatAgent 自定义语音 API、微信原生语音气泡和回执
 - [ ] 语音识别（ASR）与语音合成（TTS）分别验收
 
@@ -92,7 +93,7 @@ DSH 桌面程序（独立安装）
 
 **不要做的事：**
 
-- 不要改 `D:/weChatAgent/app` 或 `D:/weChatAgent/data/workspace/packages` 中的任何文件。
+- 不要改 `D:/WeChatAgent/app` 或 `D:/WeChatAgent/data/workspace/packages` 中的任何文件。
 - 不要把本仓库的 `wechat_dsh` 插件复制进 `dsh-social-bridge-plugin`，也不要把后者的目录当作本仓库插件的入口。
 - 不要同时用“DSH bundle 安装”和“patch 安装器”安装本仓库插件；两者会写同一个 `wechat-kb-local-bridge` 行。本文只使用 `install.mjs`。
 - 不要从聊天窗口、数据库、DSH 会话或浏览器开发者工具里复制真实内容来“验证”。
@@ -154,11 +155,11 @@ Get-Content "$PROJECT_PLUGIN_DIR\package.json" -Raw
 | 集成 token 明文 | DSH 进程可读的受保护文件或用户环境变量 | 不写 `cordis.patch.yml`、不提交、不打印 |
 | 豆包 API Key | 仅 Flask 进程环境 | 不进插件设置、不进 DSH、不进响应/日志 |
 | 本地 TTS token | Flask `.env` 与 WeChatAgent 自定义语音设置 | 不用于上游、不复用 JWT/集成 token |
-| 微信数据库/聊天记录 | **不读取** | 本文任何步骤都不需要读取原始聊天库 |
+| 微信数据库/聊天记录 | 仅由 WeChatAgent 按 2.1 的授权读取；部署人员不打开 | 不复制、不导出到工单/仓库/聊天 |
 
 ### 1.4 单进程和端口
 
-- 后端固定 `APP_HOST=127.0.0.1`、`APP_PORT=5000`。
+- 本手册要求后端使用 `APP_HOST=127.0.0.1`、`APP_PORT=5000`；启动前检查实际监听地址。
 - 只能运行一个 `uv run python app.py` 业务进程。不要用 `flask run`、debug reloader、gunicorn 多 worker 或同时启动两个 `app.py`。
 - 5000 只应监听回环地址：
 
@@ -186,7 +187,8 @@ Get-NetTCPConnection -LocalPort 5000 -State Listen |
 - Windows 10/11 x64，至少 6 GiB 可用空间（安装/迁移另计）。
 - WeChatAgent 0.4.6 官方安装包，匹配的 Weixin 4.2.0.12。
 - 单独安装的 DSH 桌面程序（不是 WeChatAgent 内置程序）。
-- Python 3.12、[uv](https://docs.astral.sh/uv/)、MySQL 8。
+- Python 3.12、[uv](https://docs.astral.sh/uv/)、MySQL 8（含 `mysql` 客户端）。
+- Node.js（含 npx；用于 `install.mjs` 和女娲 Skill 安装）。
 - ffmpeg/ffprobe：豆包合成返回 MP3 时可不转码；插件要求 WAV 或需要 PCM→WAV 时必须有 ffmpeg。先检查：
 
 ```powershell
@@ -210,6 +212,8 @@ ffprobe -version
 
 ## 3. Windows 安装：WeChatAgent 0.4.6 + Weixin 4.2.0.12 + DSH 桌面
 
+本节安装器行为、预置版本来自 WeChatAgent 0.4.6 发布说明和参考机只读观测；本次未重新安装验证。
+
 ### 3.1 安装 WeChatAgent 0.4.6
 
 1. 从 WeChatAgent 0.4.6 官方发布页下载安装器，并核对发布页提供的 SHA-256：
@@ -218,7 +222,7 @@ ffprobe -version
 Get-FileHash .\WeChatAgent-Setup-0.4.6-x64.exe -Algorithm SHA256
 ```
 
-   **只有哈希与发布清单一致才运行。** 不要从群文件、网盘转发或未知镜像安装。
+   **只有哈希与发布清单一致才运行。** 按实际下载文件名替换命令中的文件名；不要从群文件、网盘转发或未知镜像安装。
 
 2. 退出所有微信、WeChatAgent 和 DSH 实例。安装器会要求选择安装根目录：
    - `app/`：程序文件；
@@ -395,7 +399,7 @@ APP_PORT=5000
 WEB_ORIGINS=http://127.0.0.1:5173
 
 JWT_SECRET=<AT_LEAST_32_RANDOM_CHARS>
-MODEL_SETTINGS_SECRET=<AT_LEAST_32_RANDOM_CHARS_OR_EMPTY>
+MODEL_SETTINGS_SECRET=<AT_LEAST_32_RANDOM_CHARS>
 
 DB_HOST=127.0.0.1
 DB_PORT=3306
@@ -435,8 +439,9 @@ VOICE_FFMPEG_PATH=ffmpeg
 
 - `DOUBAO_TTS_API_KEY` 留空时后端会回退到通用 `API_KEY`；本部署**显式填写专用值**，避免误用其他模型的 Key。
 - `DOUBAO_TTS_LOCAL_TOKEN` 是本地 Bearer，至少 32 字节随机值；不要复用 `JWT_SECRET`、`KB_INTEGRATION_TOKEN` 或豆包 Key。
+- `MODEL_SETTINGS_SECRET` 在仅用本地 Ollama、且不使用 OpenAI 兼容中转站时可留空；一旦要在 Web 保存中转站 Key，生产环境必须单独设置为至少 32 字符，不能依赖 `JWT_SECRET` 回退。
 - `WEB_ORIGINS` 在 `APP_ENV=production` 下必须明确，不能用 `*`。
-- 生产环境不要用 MySQL `root`；建专用库用户，只授予该库所需权限。
+- 生产环境不要用 MySQL `root`；建专用库用户，只授予该库所需权限。迁移可使用具备该库 DDL 权限的账号，业务运行账号只授予所需 DML 权限。
 - `.env`、`integration_credentials.json`、`model-provider.enc` 都要限制为运行账户可读写，不要给 `Everyone`。
 
 安全的“只检查变量名是否存在”的命令（不打印值）：
@@ -447,6 +452,8 @@ Select-String -Path .\server\.env -Pattern '^(DOUBAO_TTS_LOCAL_TOKEN|DOUBAO_TTS_
 ```
 
 ### 5.3 启动和健康检查
+
+首次部署或升级已有库时，先完成 5.4 的初始化/迁移（必要时先停旧后端），再执行本节启动；不要在迁移前用新代码启动。
 
 ```powershell
 cd $PROJECT_ROOT\server
@@ -465,9 +472,9 @@ Get-NetTCPConnection -LocalPort 5000 -State Listen |
 
 只允许一个监听进程；不要再用第二个终端启动 `app.py`。
 
-### 5.4 已有库只执行 T22、T27、T28、T29
+### 5.4 已有库按需执行 T22、T27、T28、T29
 
-**适用边界：** 本手册只新增以下四个迁移。假定现场数据库已经是当前后端的可启动基线；如果更早的 T05/T07/T13 等前置迁移缺失，先按原部署文档补齐，不属于本文授权范围。
+**适用边界：** 本手册只新增以下四个迁移。假定现场数据库已经是当前后端的可启动基线；如果更早的 T05/T07c/T13 等前置迁移缺失，先按原部署文档补齐，不属于本文授权范围。
 
 | 顺序 | 迁移 | 作用 | 回滚 |
 | --- | --- | --- | --- |
@@ -476,19 +483,20 @@ Get-NetTCPConnection -LocalPort 5000 -State Listen |
 | 3 | `20261211_t28_image_delivery_up.sql` | 链接投递字段/索引 | `..._down.sql` |
 | 4 | `20261212_t29_native_image_up.sql` | 原生图片投递字段/索引 | `..._down.sql` |
 
-执行顺序固定为 **T22 → T27 → T28 → T29**。T28/T29 以 T27 表存在为前提，不能先跑。
+执行顺序固定为 **T22 → T27 → T28 → T29**。T28/T29 以 T27 表存在为前提，不能先跑。只做 `查知识库` 不需要执行这四个增量；启用个人信息但不用生图时执行 T22；T27–T29 仅 `生图`/`图生图` 需要。
 
 ```powershell
 cd $PROJECT_ROOT
 
-# 先停后端；确认没有待处理生图任务
+# 如旧后端在运行，先停；确认没有待处理生图任务
 # 备份数据库后再执行；下面会提示输入密码，不要把密码写进命令
 $DB_USER = '<DB_USER>'
 $DB_NAME = '<DATABASE_NAME>'
 
-# PowerShell 不支持 < 输入重定向，交给 cmd 执行；四个文件按顺序执行
+# PowerShell 不支持 < 输入重定向，交给 cmd 执行；按需按顺序执行
 cmd /d /c "mysql --default-character-set=utf8mb4 -h 127.0.0.1 -u $DB_USER -p $DB_NAME < .\server\sql\migrations\20261209_t22_wechat_preference_up.sql"
 
+# 只做文字查库/偏好：T22 后即可停止；以下三条仅生图需要
 cmd /d /c "mysql --default-character-set=utf8mb4 -h 127.0.0.1 -u $DB_USER -p $DB_NAME < .\server\sql\migrations\20261210_t27_image_task_up.sql"
 
 cmd /d /c "mysql --default-character-set=utf8mb4 -h 127.0.0.1 -u $DB_USER -p $DB_NAME < .\server\sql\migrations\20261211_t28_image_delivery_up.sql"
@@ -518,6 +526,7 @@ SHOW COLUMNS FROM t_integration_image_task LIKE 'image_state';
 
 期望：
 
+- 若只执行了 T22，只验证 `t_wechat_preference`；以下生图表/列检查不适用。
 - `t_wechat_preference` 存在，且有 `client_name`、`subject_key`、`pref_key`、`pref_value`。
 - `t_integration_image_task` 存在，`chat_scope` 为 `CHAR(64)`，`delivery_state`、`image_state` 存在。
 - T29 会把已有的 `confirmed/accepted/unconfirmed` 链接任务标成 `image_state='disabled'`，避免重复发图；这是预期行为。
@@ -526,7 +535,7 @@ SHOW COLUMNS FROM t_integration_image_task LIKE 'image_state';
 
 ### 5.6 集成凭据：最小权限
 
-先在 Web 管理后台建一个**专用普通用户**（不要用 admin），例如 `<EQA_INTEGRATION_USER>`，记录允许访问的知识库 ID `<KB_ID>`。集成 token 绑定这个用户名，不需要把该用户密码交给 DSH。
+先在 Web 管理后台建一个**专用普通用户**（不要用 admin），例如 `<EQA_INTEGRATION_USER>`，记录允许访问的知识库 ID `<KB_ID>`。集成 token 绑定这个用户名，不需要把该用户密码交给 DSH。若后端已设 `APP_ENV=production`，预置测试账号的默认口令会被拒绝；先在开发模式改好 admin 密码（或直接在 `init.sql` 预置 PBKDF2 强密码），再创建该用户。
 
 对于本手册的完整功能，集成凭据只保留：
 
@@ -578,7 +587,7 @@ $TokenFile = Join-Path $SecretDir 'wechat-kb.token'
 & $Py -c "import hashlib, pathlib, sys; p=pathlib.Path(sys.argv[1]); print(hashlib.sha256(p.read_text(encoding='utf-8').encode('utf-8')).hexdigest())" $TokenFile
 ```
 
-把输出的 64 位十六进制 SHA-256 填到 `integration_credentials.json` 的 `token_sha256`；明文 token 保留在 `$TokenFile`，由 DSH 插件安装器的 `--token-file` 读取。不要把这个文件放进仓库或 `D:/weChatAgent`。
+把输出的 64 位十六进制 SHA-256 填到 `integration_credentials.json` 的 `token_sha256`；明文 token 保留在 `$TokenFile`。安装器的 `--token-file` 只把该路径写入 DSH profile，插件运行时才读取文件内容；不要把这个文件放进仓库或 `D:/WeChatAgent`。
 
 生成 TTS 本地 token（与集成 token、豆包 Key 都不同）：
 
@@ -654,7 +663,8 @@ node .\server\integrations\wechat_dsh\install.mjs install `
   --project-root "$WECHATAGENT_WORKSPACE" `
   --kb-id $KB_ID `
   --chat "$CHAT" `
-  --token-file $TokenFile
+  --token-file "$TokenFile" `
+  --dry-run
 
 # 检查 dry-run 输出后，确认无误再执行：
 node .\server\integrations\wechat_dsh\install.mjs install `
@@ -662,13 +672,13 @@ node .\server\integrations\wechat_dsh\install.mjs install `
   --project-root "$WECHATAGENT_WORKSPACE" `
   --kb-id $KB_ID `
   --chat "$CHAT" `
-  --token-file $TokenFile `
+  --token-file "$TokenFile" `
   --apply
 ```
 
 安装器行为：
 
-- 拒绝把 DSH profile 放在 `D:/weChatAgent/app` 或 `D:/weChatAgent/data/workspace/packages` 下；
+- 拒绝把 DSH profile 放在 `D:/WeChatAgent/app` 或 `D:/WeChatAgent/data/workspace/packages` 下；
 - 只改目标 profile 的 `cordis.patch.yml`；
 - 改前生成 `.bak-wechat-kb-<时间戳>` 备份；
 - 幂等：重复执行维护一个 managed block；
@@ -719,7 +729,7 @@ dsh plugin --profile desktop add <本仓库插件目录>
 | `baseUrl` | 只能是回环地址，默认 `http://127.0.0.1:5000` |
 | `kbId` | 正整数，且必须在该集成凭据的 `kb_ids` 内 |
 | `allowedPrivateChats` | 精确 `wechat:private:<id>`；不要放群或通配符 |
-| `tokenFile` / `tokenEnv` | 二选一；文件优先；不要写在 `cordis.patch.yml` 里 |
+| `tokenFile` / `tokenEnv` | `tokenFile` 优先；安装器通常会同时写入默认 env 名和文件路径，实际使用时文件优先；不要写在 `cordis.patch.yml` 里 |
 | `markerFile` | 只存“此聊天曾返回本地内容”的无原文标记 |
 | `requestTimeoutMs` | 1000–15000；默认 6000 |
 | `searchLimit` | 1–8 |
@@ -794,10 +804,12 @@ node .\server\integrations\wechat_dsh\install.mjs uninstall `
 | `保存个人信息：回复格式是<FORMAT>` | 保存 `reply_format`；`plain/markdown/concise/detailed/bullet` |
 | `查看个人信息` | 列出该身份当前范围的三类偏好 |
 | `忘记个人信息：名字` | 删除 `name`；也支持 `reply_language`、`reply_format` |
-| `生图：<描述>` | 提交一个固定 AICodeWith 任务，本地回排队确认 |
+| `生图：<描述>` | 提交一个固定 AICodeWith 任务（描述 ≤1000 字），本地回排队确认 |
 | `生图, <描述>` | 同上（ASCII/中文逗号；只有空格而无前缀标点不触发） |
-| `图生图：任务 <TASK_ID>，<描述>` | 只能引用**同凭据、同账号、同私聊、已完成**的生图任务官方 URL；不接收客户端 URL/图片字节 |
+| `图生图：任务 <TASK_ID>，<描述>` | 只能引用**同凭据、同账号、同私聊、已完成**的生图任务官方 URL；不接收客户端 URL/图片字节；描述 ≤1000 字 |
 | `生图结果：<TASK_ID>` | 查询任务状态；完成时返回官方 HTTPS 链接，作为手动兜底 |
+
+`查知识库`/`保存个人信息`/`忘记个人信息` 可用中英文冒号、逗号或顿号；`生图` 只接受中英文冒号或逗号；`图生图` 可省略“任务”二字。
 
 **不符合前缀的文本：**
 
@@ -903,6 +915,8 @@ T28 链接回退：
 ```powershell
 npx skills add alchaincyf/nuwa-skill
 ```
+
+该命令来自女娲公开 README；本次未在 DSH 中实际执行安装。
 
 重开对应的智能体会话，确认可以调用女娲 Skill。选取本人同意使用的对话样本，可以用手动挑选、已脱敏的聊天片段或录音转写，保留称呼、方言、口头禅和上下句。原始聊天记录、录音和人格卡建议放在本机忽略目录，例如 `runtime/nuwa-persona/`。用本地模型处理私人素材时，确保没有配置外部模型回退。若使用线上模型，模型服务会收到输入的样本。
 
@@ -1051,6 +1065,8 @@ $response = Invoke-RestMethod `
 "status=$($response.status) code=$($response.code)"
 ```
 
+示例固定 `audio.format = 'wav'`；样本为 mp3/ogg/m4a/aac/pcm 时改成对应格式（pcm 仅 24 kHz 单声道）。
+
 `safe short example` 的要点：
 
 - 不把 `speaker_id`、`demo_audio`、Key、完整 Base64 写到本文/群/工单；
@@ -1059,6 +1075,8 @@ $response = Invoke-RestMethod `
 - 失败时只记录 `code`/`message` 的脱敏短码，不记录上游完整响应。
 
 ### 9.4 状态、demo 和首次计费
+
+以下状态码和有效期来自公开文档，本次未用真实账号复验。
 
 响应中的：
 
@@ -1246,6 +1264,8 @@ cd .\server
 .\.venv\Scripts\python.exe -m unittest tests.test_t28_image_delivery -v
 ```
 
+本次修订实测（2026-12-04）：Node 137/137；Python 45/45（TTS）+ 12/12（T22）+ 22/22（T27）+ 33/33（T28），合计 112/112。全量后端离线回归 `uv run python -m unittest discover -s tests -p "test_*.py"` 为 530/530。
+
 说明：
 
 - 这些测试不连真实微信/MySQL/Ollama/火山/AICodeWith；它们不能替代现场验收。
@@ -1367,23 +1387,9 @@ T29 down -> T28 down -> T27 down -> T22 down
 - 声音复刻/首次正式合成可能计费；先 demo、后短文本验收。
 - 不要把 `DOUBAO_TTS_LOCAL_TOKEN` 或 `KB_INTEGRATION_TOKEN` 写进 `cordis.patch.yml`。
 
-### 12.3 实际未验证（再次强调）
+### 12.3 实际未验证
 
-本手册编写时未执行：安装、登录、数据库迁移、重启、真实微信发送、生图、声音复刻、付费 TTS、语音回执。以下必须由现场负责人逐项签字/记录：
-
-- [ ] 0.4.6 安装包哈希与签名
-- [ ] 4.2.0.12 实际版本/签名/组件
-- [ ] 测试账号同意书和数据库验证
-- [ ] 四个 SQL 迁移和备份
-- [ ] 集成 token 最小权限/ACL
-- [ ] DSH profile 安装/重启/verify
-- [ ] 私聊双白名单/工作模式
-- [ ] 全部前缀的真实回合
-- [ ] 生图/回退/回执（含 `sending/unconfirmed`）
-- [ ] 声音复刻 status/demo/首次计费
-- [ ] 本地 TTS/插件试听/微信语音回执
-- [ ] ASR 与 TTS 分开验收
-- [ ] 回滚演练
+本手册未执行安装、登录、数据库迁移、重启、真实微信发送、生图、声音复刻、付费 TTS 或语音回执。逐项现场签字项见 0.4；第 10.1 节的离线单测已在本仓库执行，不能替代现场验收。
 
 ---
 
@@ -1399,7 +1405,7 @@ T29 down -> T28 down -> T27 down -> T22 down
 
 已安装的 WeChatAgent 0.4.6 公开文档（参考机只读）：
 
-- `D:\weChatAgent\app\resources\project\README.md`
+- `D:\WeChatAgent\app\resources\project\README.md`
 - `docs/EXTERNAL_DSH.md`、`docs/WECHAT_4_2_0_12.md`
 - `docs/VOICE_OUTPUT.md`
 - `optional-extensions/speech-synthesis/README.md`
@@ -1408,6 +1414,7 @@ T29 down -> T28 down -> T27 down -> T22 down
 
 - [WeChatAgent 0.4.6 Release](https://github.com/sourcepro5/WeChatAgent/releases/tag/v0.4.6)
 - [DSH 官方下载](https://www.deepseek.com/harness/)
+- [女娲 Skill 仓库](https://github.com/alchaincyf/nuwa-skill)
 - [豆包语音 3.0 概述](https://docs.volcengine.com/docs/doubao-voice/seed-tts-3-0-intro?lang=zh)
 - [豆包语音 3.0 音色注册](https://docs.volcengine.com/docs/doubao-voice/seed-tts-3-0-voice-cloning-register?lang=zh)
 - [豆包语音 3.0 音色查询](https://docs.volcengine.com/docs/doubao-voice/seed-tts-3-0-voice-query?lang=zh)

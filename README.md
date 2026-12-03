@@ -1,6 +1,6 @@
 # EnterpriseQABase 个人知识库问答系统
 
-基于 Flask + Vue 3 的个人知识库 RAG 问答系统。上传读书笔记、学习资料、工作文档和生活记录后，系统自动解析、切分并写入向量库；提问时检索相关原文，由本地大模型依据原文生成带引用来源的回答，资料中没有依据时明确说明。默认所有模型均通过 Ollama 在本地运行，数据不出内网；管理员也可以切换到 OpenAI 兼容中转站，此时当前问题和检索到的原文会发送到第三方，见“使用 OpenAI 兼容中转站”。
+基于 Flask + Vue 3 的个人知识库 RAG 问答系统。上传读书笔记、学习资料、工作文档和生活记录后，系统自动解析、切分并写入向量库；提问时检索相关原文，由本地大模型依据原文生成带引用来源的回答，资料中没有依据时明确说明。问答、向量化和重排默认在本机运行，数据不出内网；识图默认也走本地 Ollama，语音识别/合成与微信生图需另行配置外部服务。管理员也可以把问答模型切换到 OpenAI 兼容中转站，此时当前问题和检索到的原文会发送到第三方，见“使用 OpenAI 兼容中转站”。
 
 核心目标不是「接一个大模型」，而是**在本地弱模型上把回答的可信度做出来**：先检索再生成、混合召回、重排过滤、没资料就说没找到。过程中踩到的 16 类真实问题记录在 [docs/面试案例.md](docs/面试案例.md)。
 
@@ -8,9 +8,9 @@
 
 **[打开 WeChatAgent 与 DSH 部署手册](docs/WeChatAgent与DSH部署手册.md)**
 
-**[观看微信 AI 好友演示（MP4，约 5.6 MB）](docs/de1c272cb8fc85ba7596f029cc49be5d.mp4)**
+**[在线观看微信 AI 好友演示](https://github.com/yangyuanhong/enterprise-qa-rag/issues/1#issue-6777015098)**
 
-手册涵盖微信小号桥接、本项目后端接入、女娲人格卡，以及豆包语音复刻与合成。
+手册涵盖微信小号桥接、本项目后端接入、女娲人格卡，以及豆包语音复刻与合成。WeChatAgent/DSH 路径只处理已授权私聊的显式前缀；Hermes 路径的自动探测/摘要见 [T12 说明](docs/T12-Hermes联调配置与复跑说明.md)。只做 `查知识库` 不需要 T22–T29（但需已启用 T09 集成接口）；偏好需 T22，生图另需 T27→T28→T29，完整功能按 T22→T27→T28→T29 执行，全新库用 `server/sql/init.sql`。
 
 ## 处理流程
 
@@ -42,13 +42,13 @@ flowchart LR
 
 ## 功能
 
-- 文档入库：支持 txt / md / pdf / docx / csv，统一转成 Markdown 后按章节、表格、图片分别切分
+- 文档入库：支持 txt / md / pdf / docx / csv 及 png / jpg / jpeg，统一转成 Markdown 后按章节、表格、图片分别切分；图片/扫描件可走 OCR
 - 个人资料问答：覆盖学习、工作和生活资料，只依据原文回答；资料无依据时明确拒答，不把无关片段当依据
 - 图片识别：用视觉模型把文档中的图片转成文字描述，图片内容也能被检索到
 - 混合检索：向量检索 + 专有名词关键词检索召回，bge-reranker 重排序后过滤低分片段
 - RAG Agent：基于 LangChain 1.x `create_agent`，先预检索再回答，资料不足时模型可调用检索工具换关键词重查
 - 流式问答：SSE 流式输出，支持多会话、历史记录、引用来源展示
-- 语音消息（T21）：浏览器录音提问（getUserMedia + MediaRecorder），DeepSeek ASR 转写后走既有 RAG 问答，助手回答可选 Edge TTS 语音回复；两侧语音气泡随会话历史持久化，详见 [docs/T21-语音消息-验证记录.md](docs/T21-语音消息-验证记录.md)
+- 语音消息（T21）：浏览器录音提问（getUserMedia + MediaRecorder），DeepSeek ASR 转写后走既有 RAG 问答，助手回答可选 Edge TTS 语音回复；两侧语音气泡随会话历史持久化。需配置 `DEEPSEEK_API_KEY` 和 ffmpeg，详见 [docs/T21-语音消息-验证记录.md](docs/T21-语音消息-验证记录.md)
 - 后台任务：文档解析与向量化由 MySQL 持久任务表 + 单执行器执行，支持重启恢复、租约/执行代次、自动重试和 Web 进度查询
 - 后台管理：数据概览（ECharts 图表）、用户管理、知识库管理、文档管理、模型服务
 - 模型服务：管理员可在本地 Ollama 与 OpenAI 兼容中转站之间切换问答模型，保存前测试连接和工具调用
@@ -62,22 +62,20 @@ flowchart LR
 - **语音消息交互**：助手语音支持拖动进度（原生 range，可键盘操作）；用户语音转写默认收起，可通过省略号或右键菜单手动展开/收起，转写中与失败分别显示真实状态，不伪造重试。
 - **DeepSeek 模型预设**：Web“模型服务”的 OpenAI 兼容表单增加“DeepSeek 官方”预设，固定 `https://api.deepseek.com/v1`，模型只列 `deepseek-flash` / `deepseek-v4-pro`；更换 API 地址会清空旧 Key，测试连接只校验表单、不切换线上模型。
 - **Hermes 模型保存测试与网关重载**：后台“模型服务”新增“Hermes（微信）”页签，只改隔离的 `wechat-online` profile；保存为原子 YAML 写入且不自动重载，测试连接用合成请求直连 `api.deepseek.com`、不发送知识库内容；重载是独立确认操作，只应用已保存模型，并同时展示保存值和实际运行模型（无法确认时显示未知）。
-- **微信语音后台转写**：微信语音先由 Hermes 网关后台 ASR 转写，桥接只取转写文本参与本地或在线路由；音频路径不写入知识库、不发给后端，并配置关闭 Hermes 的独立转写回显，避免重复消息。
-- **豆包语音合成 3.0**：新增 OpenAI 兼容 `POST /v1/audio/speech`，供 WeChatAgent 语音插件调用；只接受回环请求和独立本地 Bearer，豆包 Key 仅从后端环境变量读取。支持 MP3/WAV，单次文本上限 500 字，文本与响应大小有界，错误响应不包含密钥或上游内容。
-- **WeChatAgent 已授权私聊命令与 MySQL 偏好**：仅已授权私聊处理显式前缀 `查知识库`、`保存个人信息`、`查看个人信息`、`忘记个人信息`；群聊、未授权和 assistant 会话保持原路径，命令本地处理，不调用在线模型。名字/回复语言/回复格式保存在 MySQL `t_wechat_preference`，按安装/账号/发送者/会话 SHA-256 隔离，不保存聊天原文、附件或历史；升级执行 `server/sql/migrations/20261209_t22_wechat_preference_up.sql`，详见 [T22 安装与验收](docs/T22-微信持久偏好-安装与验收.md)。
-- **微信私有生图与图生图**：仅已授权私聊的 `生图` 和 `图生图：任务 <编号>，<描述>` 生效；服务端固定 AICodeWith 模型与尺寸，图生图只引用同凭据、账号和私聊的已完成任务官方 URL，不接受客户端 URL 或图片字节。完成后优先通过原生 `/SendImgMsg` 自动发图，提交前确定性失败才回退官方链接，至多一次；`生图结果：<编号>` 保留手动查询。旧库需按 T27→T28→T29 迁移，详见 [WeChatAgent DSH 集成说明](server/integrations/wechat_dsh/README.md)。
-- **最近上传文档意图识别与本地摘要**：同一聊天内按规则和本地模型把“最近文件”问题分为身份/状态、概览、具体内容、歧义等类型，并支持身份与内容同时提问；身份/状态只读本会话上传映射和文档元数据，概览走本地摘要，内容限定到该文档。`/api/integration/summarize` 只使用本地 Ollama 和最多 8 段、每段 400 字的原文片段，先过滤目录/标题等非正文，资源忙或失败时返回明确状态，不调用云端模型。
-- **有条件自动查库**：普通事实问题在未点名知识库或文档时最多做一次有界本地探测；问候、闲聊、创作、上传状态、偏好命令和操作类问题不探测。共享 GPU 租约忙时直接跳过，只有命中可靠正文证据才本地回复；未命中或繁忙时只把原问题交给在线模型，不附带本地片段、编号或历史。
-- **个人问题本地优先**：`我的项目经历`、`我做过哪些项目`、`我的学历是什么` 等第一人称问题只走本地授权检索（优先本会话最近文档，其次配置的 `kb_id`），直接回复原文摘录，不调用在线模型；无结果或服务故障只返回本地固定提示，在线 profile 仍不注册 MCP。
+- **微信语音（Hermes + 豆包 3.0）**：Hermes 网关后台 ASR 转写，桥接只取文本，音频路径不写入知识库、不发给后端，并关闭独立转写回显；豆包 3.0 TTS 通过 `POST /v1/audio/speech` 供 WeChatAgent 调用，只接受回环 + 独立本地 Bearer，豆包 Key 仅在 Flask 环境。支持 MP3/WAV，单次上限 500 字，文本、响应和错误体均有界。
+- **微信 AI 好友（WeChatAgent/DSH）**：仅已授权私聊的显式前缀 `查知识库`、个人信息、生图/图生图/结果查询生效；群聊、未授权、assistant 和未映射会话保持原路径。偏好存 MySQL `t_wechat_preference`，生图任务固定 AICodeWith 模型/尺寸，图生图只引用同凭据、账号和私聊的已完成任务官方 URL；偏好按安装/账号/发送者/会话 SHA-256 隔离，不保存聊天原文/附件/历史。自动发图优先原生 `/SendImgMsg`，仅提交前确定性失败才回退官方链接且至多一次，`生图结果` 保留手动查询。旧库按 T22→T27→T28→T29 迁移，详见 [部署手册](docs/WeChatAgent与DSH部署手册.md) 与 [DSH 集成说明](server/integrations/wechat_dsh/README.md)。
+- **最近上传文档意图识别与本地摘要（Hermes 路径）**：同一聊天内按规则和本地模型把“最近文件”问题分为身份/状态、概览、具体内容、歧义等类型，并支持身份与内容同时提问；身份/状态只读本会话上传映射和文档元数据，概览走本地摘要，内容限定到该文档。`/api/integration/summarize` 只使用本地 Ollama 和最多 8 段、每段 400 字的原文片段，先过滤目录/标题等非正文，资源忙或失败时返回明确状态，不调用云端模型。
+- **有条件自动查库（Hermes 路径）**：普通事实问题在未点名知识库或文档时最多做一次有界本地探测；问候、闲聊、创作、上传状态、偏好命令和操作类问题不探测。共享 GPU 租约忙时直接跳过，只有命中可靠正文证据才本地回复；未命中或繁忙时只把原问题交给在线模型，不附带本地片段、编号或历史。
+- **个人问题本地优先（Hermes 路径）**：`我的项目经历`、`我做过哪些项目`、`我的学历是什么` 等第一人称问题只走本地授权检索（优先本会话最近文档，其次配置的 `kb_id`），直接回复原文摘录，不调用在线模型；无结果或服务故障只返回本地固定提示，在线 profile 仍不注册 MCP。
 
 ## 技术栈
 
 | 层 | 技术 |
 | --- | --- |
 | 前端 | Vue 3、TypeScript、Vite、Element Plus、Pinia、Vue Router、ECharts、marked |
-| 后端 | Python 3.12、Flask、Flask-SQLAlchemy、PyJWT |
+| 后端 | Python 3.12、Flask、waitress（单进程）、Flask-SQLAlchemy、PyJWT |
 | 数据库 | MySQL（业务数据）、Chroma（向量数据） |
-| AI | LangChain 1.x、Ollama（qwen3:8b / qwen3-embedding:4b / qwen3-vl:8b-instruct）、fastembed（bge-reranker-v2-m3）；可选 OpenAI 兼容中转站（仅问答模型） |
+| AI | LangChain 1.x、Ollama（qwen3:8b / qwen3-embedding:4b / qwen3-vl:8b-instruct）、fastembed（bge-reranker-v2-m3-int8）；可选 OpenAI 兼容中转站（仅问答模型） |
 | 文档解析 | pymupdf4llm、python-docx、firecrawl-anydoc |
 
 ## 目录结构
@@ -98,14 +96,14 @@ EnterpriseQABase/
 │   ├── models/             # SQLAlchemy 模型
 │   ├── services/           # 业务逻辑：Agent、文档处理、向量库、rerank、识图、统计
 │   ├── utils/              # 文本切分、权限装饰器、统一响应
-│   ├── integrations/       # T10 MCP stdio 适配层（不含微信接入）
-│   ├── scripts/            # 相似度阈值测定、备份等脚本
-│   ├── tests/              # T01–T11 离线检查、合成资料、固定题集与隔离联调脚本
+│   ├── integrations/       # MCP stdio、WeChatAgent DSH 与微信桥接适配
+│   ├── scripts/            # 模型检查、相似度阈值测定、备份等脚本
+│   ├── tests/              # 离线检查、合成资料、固定题集与隔离联调脚本
 │   ├── sql/init.sql        # 数据库初始化脚本（含测试数据）
 │   ├── data/samples/       # 示例文档
 │   ├── config.py           # 配置（读取 .env）
 │   └── app.py              # 应用入口
-└── docs/                   # 面试案例：16 个真实问题的定位与修复记录
+└── docs/                   # 验证记录、部署手册与面试案例
 ```
 
 ## 环境要求
@@ -114,6 +112,7 @@ EnterpriseQABase/
 - Node.js 20+
 - MySQL 8+
 - [Ollama](https://ollama.com/)，建议有 GPU（识图和问答模型对显存要求较高）
+- 语音消息/微信 TTS 另需 ffmpeg/ffprobe；微信 AI 好友另需 WeChatAgent 0.4.6、匹配微信 4.2.0.12 和 DSH 桌面程序，见部署手册
 
 ## 快速开始
 
@@ -169,11 +168,11 @@ uv run python scripts/check_models.py
 
 管理员打开「模型服务」，选择「OpenAI 兼容 API」，填写服务商提供的 HTTPS API Base URL（通常以 `/v1` 结尾）、模型 ID 和 API Key。先测试连接及工具调用，再保存。新发起的 Web 问答和 MCP `knowledge_ask` 会立即采用新设置，也可在同一页面切回本地 Ollama。线上问答会发送当前问题和检索到的原文。文档向量化、识图和追问改写仍由本地配置处理。
 
-API Key 加密保存在服务端的 `server/model-provider.enc`。首次启用前设置至少 32 字符的随机 `MODEL_SETTINGS_SECRET`，也可复用符合条件的 `JWT_SECRET`。**未单独设置 `MODEL_SETTINGS_SECRET` 时会回退用 `JWT_SECRET` 派生加密密钥；之后轮换 `JWT_SECRET` 会导致已有配置无法解密，需要重新填写。** 换机时需保留加密文件及对应密钥，或重新在后台配置；生产环境建议单独设置 `MODEL_SETTINGS_SECRET`。
+API Key 加密保存在服务端的 `server/model-provider.enc`。首次启用前设置至少 32 字符的随机 `MODEL_SETTINGS_SECRET`。**开发环境未单独设置时会回退用 `JWT_SECRET` 派生加密密钥；生产环境保存中转站配置时必须单独设置 `MODEL_SETTINGS_SECRET`，不能依赖回退。之后轮换 `JWT_SECRET` 会导致已有配置无法解密，需要重新填写。** 换机时需保留加密文件及对应密钥，或重新在后台配置。
 
 ### 2. 初始化数据库
 
-首次部署到空库时执行下面的初始化命令。已有知识库升级时，先停服务和备份，再应用 `server/sql/migrations/` 中尚未执行的前向迁移。升级到索引版本功能时，按 [T04b 迁移说明](docs/T04b-验证记录.md) 回填现有 Chroma 索引。遇到 `t_index_task` 不存在时，需要检查数据库迁移进度。
+首次部署到空库时执行下面的初始化命令。已有知识库升级时，先停服务和备份，再按文件名顺序应用 `server/sql/migrations/` 中尚未执行的 `*_up.sql`；核心链路涉及 T04b/T05/T09/T13，微信 AI 好友另需 T22→T27→T28→T29（见部署手册）。升级到索引版本功能时，按 [T04b 迁移说明](docs/T04b-验证记录.md) 回填现有 Chroma 索引。遇到 `t_index_task` 不存在时，说明迁移未执行完整。
 
 ```bash
 mysql -uroot -p < server/sql/init.sql
@@ -193,7 +192,7 @@ uv run python app.py
 
 服务监听 `http://127.0.0.1:5000`，可访问 `/api/health` 检查是否启动成功。
 
-T05 起后端必须**单进程**运行，`app.py` 已关闭 debug reloader；已有数据库在启动新代码前先执行 `server/sql/migrations/20261201_t05_index_tasks_up.sql`。完整说明见下文“持久化任务与重启恢复（T05）”。
+T05 起后端必须**单进程**运行，`app.py` 已关闭 debug reloader；已有数据库在启动新代码前先完成上一节的迁移（至少包含 `server/sql/migrations/20261201_t05_index_tasks_up.sql`）。完整说明见下文“持久化任务与重启恢复（T05）”。
 
 ### 4. 启动前端
 
@@ -232,7 +231,7 @@ server/.venv/Scripts/python.exe server/tests/tools/t01_isolated_run.py --reset -
 server/.venv/Scripts/python.exe server/tests/tools/t01_isolated_run.py --reset --qa --questions q01,q05,q11
 ```
 
-报告默认写入 `server/tests/.runtime/t01_report.json`。该脚本通过 Flask 测试客户端调用登录、上传、后台任务和 SSE 问答接口，不等同于真实浏览器联调；本次未进行微信/MCP 接入。
+报告默认写入 `server/tests/.runtime/t01_report.json`。该脚本通过 Flask 测试客户端调用登录、上传、后台任务和 SSE 问答接口，不等同于真实浏览器联调；T01 当次未进行微信/MCP 接入，当前相关能力见 T09–T29 与部署手册。
 
 另有真实 HTTP 冒烟脚本，在临时端口验证 health、登录、profile 和文档列表（需先执行一次 `--reset`）：
 
@@ -377,7 +376,7 @@ Web、Hermes 微信桥接和知识库 MCP 共用 `5000` 后端的文档、任务
 - 微信桥接支持附件入库、图片 OCR 合并回包、语音后台转写，以及同会话上传文档的状态查询和原文概览。本地回复与图片/PDF 索引通过资源租约协调执行。安装、配置与验收见 [Windows 联网安装手册](docs/Windows联网安装手册.md)，联调接口和工具契约见 [T12 联调说明](docs/T12-Hermes联调配置与复跑说明.md)。
 - 微信已授权私聊的显式命令由 WeChatAgent DSH 插件本地处理：`查知识库` 检索并渲染原文、不调用在线模型，`保存个人信息` / `查看个人信息` / `忘记个人信息` 使用项目 MySQL 偏好；名字/回复语言/回复格式按安装/账号/发送者/会话 SHA-256 隔离，不保存聊天原文、附件或历史，普通无前缀消息仍走原路径。安装与回滚见 [T22 安装与验收](docs/T22-微信持久偏好-安装与验收.md)。
 - 微信私有生图命令（`生图` / `图生图：任务 <编号>，<描述>`）只对已授权私聊生效，使用后端 `image` 权限和 AICodeWith 官方异步接口；服务端固定模型与尺寸，图生图仅接受同凭据、账号和私聊的已完成任务官方 URL。任务完成后优先通过原生 `/SendImgMsg` 自动发图并按 type-3/MD5/serverId 回执确认，只有提交前确定性失败才回退官方链接，至多一次；`生图结果` 保留手动查询。
-- 旧库依次执行 `server/sql/migrations/20261210_t27_image_task_up.sql`、`20261211_t28_image_delivery_up.sql`、`20261212_t29_native_image_up.sql`，全新库用 `server/sql/init.sql`；接口、安装与回滚见 [WeChatAgent DSH 集成说明](server/integrations/wechat_dsh/README.md)。
+- 旧库在 T22 之后依次执行 `20261210_t27_image_task_up.sql`、`20261211_t28_image_delivery_up.sql`、`20261212_t29_native_image_up.sql`，全新库用 `server/sql/init.sql`；接口、安装与回滚见 [WeChatAgent DSH 集成说明](server/integrations/wechat_dsh/README.md)。
 
 隔离联调命令（合成资料，不接触真实库/索引）：
 
@@ -547,32 +546,39 @@ uv run python scripts/eval_threshold.py --kb-id 1 --rerank   # 测 rerank 分数
 
 ## 接口概览
 
-所有接口前缀为 `/api`，除登录外都需要请求头 `Authorization: Bearer <token>`。
+业务接口前缀为 `/api`。`GET /api/health` 和 `POST /api/auth/login` 不需要登录；其余业务接口需要 `Authorization: Bearer <JWT>`。集成接口使用集成 token，本地 TTS 使用独立的回环 Bearer（见下文）。
 
 | 模块 | 接口 | 权限 |
 | --- | --- | --- |
-| 认证 | `POST /auth/login`、`GET /auth/profile`、`PUT /auth/password` | 登录用户 |
+| 认证 | `POST /auth/login` | 公开 |
+| 认证 | `GET /auth/profile`、`PUT /auth/password` | 登录用户 |
 | 问答 | `GET/POST /chat/sessions`、`DELETE /chat/sessions/<id>`、`GET /chat/sessions/<id>/messages`、`POST /chat/ask`（SSE） | 登录用户 |
+| 语音 | `POST /voice/ask`（SSE）、`GET /voice/audio/<message_id>` | 登录用户 |
 | 检索 | `POST /search`（返回真实片段、版本和分数类型） | 登录用户 |
 | 知识库 | `GET /knowledge` | 登录用户 |
 | 知识库 | `POST /knowledge`、`PUT/DELETE /knowledge/<id>` | 管理员 |
 | 文档 | `GET /documents`、`POST /documents/upload`、`POST /documents/<id>/reindex`、`DELETE /documents/<id>` | 管理员 |
+| 图片 | `GET /images/<doc_id>/<filename>` | 登录用户 |
 | 任务 | `GET /index-tasks`、`GET /index-tasks/<id>`、`POST /index-tasks/<id>/retry` | 管理员 |
 | 用户 | `GET/POST /users`、`PUT/DELETE /users/<id>`、`PUT /users/<id>/reset-password` | 管理员 |
 | 模型服务 | `GET/PUT /model-settings`、`POST /model-settings/test` | 管理员 |
 | 统计 | `GET /stats/overview`、`/stats/trend`、`/stats/doc-distribution`、`/stats/active-users` | 管理员 |
 | 集成（T09） | `GET /integration/knowledge`、`GET /integration/documents`、`GET /integration/documents/<id>`、`GET /integration/tasks/<id>`、`POST /integration/search`、`GET /integration/chunks/<chunk_id>`、`POST /integration/uploads`、`POST /integration/documents/import`、`POST /integration/ask` | 集成 token + 权限/知识库范围 |
+| 集成（微信） | `POST /integration/memory/{list,remember,update,forget}`、`POST /integration/image/generate`、`GET /integration/image/tasks/<id>` | 集成 token + `memory`/`image` 权限 |
+
+本机语音合成是例外：`POST /v1/audio/speech`（OpenAI 兼容）不在 `/api` 下，只接受回环请求和 `DOUBAO_TTS_LOCAL_TOKEN`，供 WeChatAgent 调用。
 
 ## 已知局限
 
 - 关键词检索只要原文含问题中的专有名词就会保留该片段，同名但不相关时可能带出一条无关来源
 - 代码块在解析时被压成一行，字段名和注释还在，按关键词能搜到，但格式丢失
-- 前端还不能显示原图：chunk 里已存图片路径，缺一个带权限校验的图片访问接口
+- 前端尚未在引用来源中展示原图；后端已有登录校验的 `GET /api/images/<doc_id>/<filename>`，但 chunk 中的图片路径还没有接到前端
 - 视觉模型识别约每张 2 秒，图片多的文档处理时间会明显变长
 - 单个上传文件不超过 20MB
 - 文档任务持久化在 MySQL，由单执行器串行处理；服务重启会恢复 queued/中断任务，但当前仍是单进程部署，不能用 gunicorn 多 worker
 - MySQL 与 Chroma 没有跨库原子事务；任务发布依赖 T04b 的“先写候选、校验后切换 active”规则，失败/接管的候选片段由有效版本过滤隐藏
 - Hermes 的微信语音回显设置取决于所用版本。安装或升级后按 Windows 联网安装手册验证附件、语音和知识库查询。
+- WeChatAgent 0.4.6 + DSH 路径的安装、T22/T27–T29 迁移、真实微信收发、声音复刻和付费 TTS 未在本仓库 CI 中验证；按 [部署手册](docs/WeChatAgent与DSH部署手册.md) 现场验收。
 - 集成 token 只支持单进程业务服务；MCP 进程不发起第二个执行器，跨进程并发重复投递未做压力测试
 
 ## 安全提醒
