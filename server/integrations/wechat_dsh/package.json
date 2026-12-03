@@ -1,0 +1,31 @@
+{
+  "name": "dsh-wechat-kb-local-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "index.mjs",
+  "exports": {
+    ".": "./index.mjs",
+    "./cordis.patch.yml": "./cordis.patch.yml"
+  },
+  "files": [
+    "index.mjs",
+    "plugin.mjs",
+    "policy.mjs",
+    "preferences.mjs",
+    "prefix-commands.mjs",
+    "state.mjs",
+    "local-history.mjs",
+    "kb-client.mjs",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "engines": {
+    "dsh": ">=0.2.0-rc.2 <0.3.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

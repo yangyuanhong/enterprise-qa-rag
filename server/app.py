@@ -105,6 +105,15 @@ def run_server(app: Flask = finalApp) -> None:
         if Config.INDEX_TASK_WORKER_ENABLED:
             raise SystemExit("索引任务执行器启动失败：另一个执行器正在运行或执行器锁不可用")
         # 显式关闭执行器时仍允许提供只读/人工管理页面。
+
+    # T28：单进程后台推进 T27 生图任务，并在已完成私聊任务上做 at-most-once
+    # 官方链接投递。线程只在真实服务启动时存在；create_app/测试不会启动它。
+    from services.image_task_worker import start_worker as start_image_worker
+    from services.image_task_worker import stop_worker as stop_image_worker
+    try:
+        start_image_worker(app)
+    except Exception as exc:  # noqa: BLE001 生图后台不是启动硬依赖
+        app.logger.warning("生图后台线程启动失败：%s", type(exc).__name__)
     try:
         # 单执行器部署：waitress 单进程多线程，不产生第二个执行器；
         # 流式问答期间其它请求仍能被其它线程处理。
@@ -112,6 +121,7 @@ def run_server(app: Flask = finalApp) -> None:
         serve(app, host=Config.APP_HOST, port=Config.APP_PORT,
               threads=Config.WAITRESS_THREADS)
     finally:
+        stop_image_worker(wait=True)
         stop_worker(wait=True)
 
 

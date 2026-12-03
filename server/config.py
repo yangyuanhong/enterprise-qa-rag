@@ -246,3 +246,111 @@ class Config:
         "VOICE_TTS_ENABLED", "1").strip().lower() not in ("0", "false", "no", "off")
     VOICE_TTS_VOICE = os.getenv("VOICE_TTS_VOICE", "zh-CN-XiaoxiaoNeural").strip()
     VOICE_TTS_RATE = os.getenv("VOICE_TTS_RATE", "+0%").strip()
+
+    # ---------- 豆包语音合成 3.0（OpenAI 兼容 /v1/audio/speech） ----------
+    # 专用本地 Bearer 令牌；留空时接口一律 503（fail closed），不复用 JWT 或
+    # 集成 token。只接受回环 peer，且不信任 X-Forwarded-For/X-Real-IP。
+    DOUBAO_TTS_LOCAL_TOKEN = os.getenv("DOUBAO_TTS_LOCAL_TOKEN", "").strip()
+    # 豆包语音 3.0 API Key：专用值优先，留空时回退到环境中已存在的 API_KEY
+    # （server/.env 由 load_dotenv 加载）。密钥只在进程内使用，不写入日志/响应。
+    DOUBAO_TTS_API_KEY = (
+        os.getenv("DOUBAO_TTS_API_KEY", "").strip()
+        or os.getenv("API_KEY", "").strip()
+    )
+    # 上游固定官方主机；超时覆盖连接、读取和音频转码。
+    DOUBAO_TTS_TIMEOUT_SECONDS = max(
+        1.0, float(os.getenv("DOUBAO_TTS_TIMEOUT_SECONDS", "15")))
+    # 请求体/上游响应字节上限，避免大请求或异常响应占用内存。
+    DOUBAO_TTS_MAX_REQUEST_BYTES = max(
+        1024, int(os.getenv("DOUBAO_TTS_MAX_REQUEST_BYTES", "65536")))
+    DOUBAO_TTS_MAX_RESPONSE_BYTES = max(
+        1024, int(os.getenv(
+            "DOUBAO_TTS_MAX_RESPONSE_BYTES", str(12 * 1024 * 1024))))
+    # 输入文本字符上限；WeChatAgent 语音回复本身通常不超过 400 字。
+    DOUBAO_TTS_MAX_INPUT_CHARS = max(
+        1, int(os.getenv("DOUBAO_TTS_MAX_INPUT_CHARS", "500")))
+
+    # ---------- AICodeWith 生图（T27，WeChatAgent 私聊） ----------
+    # 仅后端进程读取；留空时 /api/integration/image/* 一律 503（fail closed）。
+    # 插件、DSH 配置和凭据文件都不得保存该密钥。
+    AICODEWITH_API_KEY = os.getenv("AICODEWITH_API_KEY", "").strip()
+    # 单次上游 HTTP 超时（连接/读取）与整个任务的总期限（秒）。
+    AICODEWITH_TIMEOUT_SECONDS = max(
+        1.0, float(os.getenv("AICODEWITH_TIMEOUT_SECONDS", "15")))
+    AICODEWITH_TASK_TIMEOUT_SECONDS = max(
+        10.0, float(os.getenv("AICODEWITH_TASK_TIMEOUT_SECONDS", "180")))
+    # 状态查询的最小轮询间隔、最大轮询次数；两者共同约束付费上游调用。
+    AICODEWITH_POLL_INTERVAL_SECONDS = max(
+        0.0, float(os.getenv("AICODEWITH_POLL_INTERVAL_SECONDS", "3")))
+    AICODEWITH_MAX_POLLS = max(
+        1, int(os.getenv("AICODEWITH_MAX_POLLS", "60")))
+    # 创建任务处于 submitting 的宽限期；超过后只标记 uncertain，不自动重发，
+    # 避免“上游已创建但响应丢失”时重复扣费。
+    AICODEWITH_SUBMIT_GRACE_SECONDS = max(
+        1, int(os.getenv("AICODEWITH_SUBMIT_GRACE_SECONDS", "30")))
+    # 提示词、结果 URL 和上游 JSON 响应的有界上限。
+    AICODEWITH_MAX_PROMPT_CHARS = max(
+        1, int(os.getenv("AICODEWITH_MAX_PROMPT_CHARS", "1000")))
+    AICODEWITH_MAX_URL_CHARS = max(
+        64, int(os.getenv("AICODEWITH_MAX_URL_CHARS", "2000")))
+    AICODEWITH_MAX_RESPONSE_BYTES = max(
+        1024, int(os.getenv(
+            "AICODEWITH_MAX_RESPONSE_BYTES", str(2 * 1024 * 1024))))
+
+    # ---------- T28 生图完成后的同聊天自动链接投递 ----------
+    # WeChatAgent data/workspace 绝对路径；为空时只保留手动 生图结果，不自动发送。
+    WECHATAGENT_ROOT = os.getenv("WECHATAGENT_ROOT", "").strip()
+    # 可选：DSH profile 的 cordis.patch.yml 绝对路径。设置后，发送前还会重新
+    # 读取插件 managed block 的 allowedPrivateChats，确认插件级 opt-in 仍存在。
+    WECHATAGENT_DSH_PATCH = os.getenv("WECHATAGENT_DSH_PATCH", "").strip()
+    # 总开关；关闭后后台仍可轮询任务状态，但不会调用原生发送。
+    IMAGE_AUTO_DELIVERY_ENABLED = os.getenv(
+        "IMAGE_AUTO_DELIVERY_ENABLED", "1").strip().lower() not in (
+            "0", "false", "no", "off")
+    # Prefer a native picture; definitive image failure falls back to the link.
+    IMAGE_AUTO_IMAGE_ENABLED = os.getenv(
+        "IMAGE_AUTO_IMAGE_ENABLED", "1").strip().lower() not in (
+            "0", "false", "no", "off")
+    # Bounded official HTTPS download; must stay below the hook's 32 MiB limit.
+    IMAGE_DOWNLOAD_TIMEOUT_SECONDS = min(
+        60.0, max(1.0, float(os.getenv(
+            "IMAGE_DOWNLOAD_TIMEOUT_SECONDS", "20"))))
+    IMAGE_DOWNLOAD_MAX_BYTES = min(
+        32 * 1024 * 1024, max(1024, int(os.getenv(
+            "IMAGE_DOWNLOAD_MAX_BYTES", str(16 * 1024 * 1024)))))
+    IMAGE_PNG_MAX_BYTES = min(
+        32 * 1024 * 1024, max(1024, int(os.getenv(
+            "IMAGE_PNG_MAX_BYTES", str(32 * 1024 * 1024)))))
+    IMAGE_MAX_PIXELS = min(
+        80_000_000, max(1_000_000, int(os.getenv(
+            "IMAGE_MAX_PIXELS", "40000000"))))
+    IMAGE_OUTGOING_KEEP = min(
+        128, max(4, int(os.getenv("IMAGE_OUTGOING_KEEP", "32"))))
+    IMAGE_OUTGOING_MAX_AGE_SECONDS = max(
+        3600, int(os.getenv("IMAGE_OUTGOING_MAX_AGE_SECONDS", "86400")))
+    # 后台任务线程；单进程部署，不与 waitress 线程竞争。
+    IMAGE_TASK_WORKER_ENABLED = os.getenv(
+        "IMAGE_TASK_WORKER_ENABLED", "1").strip().lower() not in (
+            "0", "false", "no", "off")
+    IMAGE_TASK_POLL_SECONDS = max(
+        1.0, float(os.getenv("IMAGE_TASK_POLL_SECONDS", "3")))
+    IMAGE_TASK_BATCH = min(
+        20, max(1, int(os.getenv("IMAGE_TASK_BATCH", "4"))))
+    # 原生 /SendTextMsg 是提交接口，不返回服务器回执；结果不明时只记
+    # unconfirmed，绝不自动重发。
+    IMAGE_DELIVERY_TIMEOUT_SECONDS = min(
+        30.0, max(1.0, float(os.getenv(
+            "IMAGE_DELIVERY_TIMEOUT_SECONDS", "8"))))
+    # The adapter's documented receipt check polls the reader's messages endpoint
+    # for a new outgoing row with the exact text and a non-zero serverId.
+    IMAGE_DELIVERY_RECEIPT_TIMEOUT_SECONDS = min(
+        30.0, max(1.0, float(os.getenv(
+            "IMAGE_DELIVERY_RECEIPT_TIMEOUT_SECONDS", "18"))))
+    IMAGE_DELIVERY_RECEIPT_POLL_SECONDS = min(
+        5.0, max(0.1, float(os.getenv(
+            "IMAGE_DELIVERY_RECEIPT_POLL_SECONDS", "0.4"))))
+    IMAGE_DELIVERY_MAX_RESPONSE_BYTES = min(
+        1024 * 1024, max(1024, int(os.getenv(
+            "IMAGE_DELIVERY_MAX_RESPONSE_BYTES", "65536"))))
+    IMAGE_DELIVERY_MAX_TEXT_CHARS = max(
+        128, int(os.getenv("IMAGE_DELIVERY_MAX_TEXT_CHARS", "4096")))

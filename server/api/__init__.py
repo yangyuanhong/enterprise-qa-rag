@@ -1,5 +1,7 @@
 """
-接口层：每个模块一个蓝图，统一在 register_blueprints 中注册，前缀 /api。
+接口层：每个模块一个蓝图，统一在 register_blueprints 中注册。
+
+业务接口使用 /api 前缀；OpenAI 兼容语音合成按客户端约定固定在 /v1。
 """
 from api.auth import auth_bp
 from api.user import user_bp
@@ -13,6 +15,7 @@ from api.image import image_bp
 from api.integration import integration_bp
 from api.hermes_model_settings import hermes_model_settings_bp
 from api.model_settings import model_settings_bp
+from api.openai_tts import openai_tts_bp
 from api.voice import voice_bp
 
 
@@ -36,3 +39,5 @@ def register_blueprints(app):
     app.register_blueprint(
         hermes_model_settings_bp, url_prefix="/api/model-settings/hermes")
     app.register_blueprint(voice_bp, url_prefix="/api/voice")
+    # OpenAI 兼容语音合成由 WeChatAgent 语音插件直接调用，保持 /v1 根路径。
+    app.register_blueprint(openai_tts_bp, url_prefix="/v1")

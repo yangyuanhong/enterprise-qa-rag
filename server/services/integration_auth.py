@@ -10,11 +10,15 @@
       "token_sha256": "64 位十六进制 SHA-256",
       "username": "hermes",
       "kb_ids": [1, 2],
-      "permissions": ["kb:read", "document:read", "document:write", "search", "ask", "memory"]
+      "permissions": ["kb:read", "document:read", "document:write", "search", "ask", "kb:intent", "memory", "image"]
     }
   ]
 }
 ```
+
+``kb:intent`` 是独立的最小权限，只允许无状态 KB/聊天意图分类；它不授予
+``search``、文档读取或 ``ask``。只含 ``search`` 的现有凭据可继续做显式/个人本地检索，
+但歧义分类会返回 403，直到操作者显式追加 ``kb:intent``。
 
 安全规则：
 * 只接受 ``Authorization: Bearer <token>``，不接受 user_id / username 参数覆盖身份；
@@ -48,8 +52,12 @@ KNOWN_PERMISSIONS = frozenset({
     "document:write",
     "search",
     "ask",
+    # 仅允许调用无状态 KB/聊天意图分类；不授予检索、文档或问答能力。
+    "kb:intent",
     # 仅允许显式微信偏好 CRUD；不包含任何知识库/文档/问答能力。
     "memory",
+    # 仅允许 AICodeWith 生图任务的创建/状态查询；不授予其他集成能力。
+    "image",
 })
 MIN_TOKEN_LENGTH = 20
 TOKEN_HASH_RE_LEN = 64
@@ -202,6 +210,28 @@ class IntegrationAuthService:
             permissions=matched["permissions"],
         )
         return principal, user
+
+    @classmethod
+    def has_permission(cls, client_name: str, permission: str) -> bool:
+        """后台投递前重新读取凭据文件，核对客户端权限和绑定账号状态。
+
+        不持有明文 token，不打印凭据内容；文件缺失/损坏/客户端被删除都返回
+        False（fail closed），让自动投递跳过并保留手动结果链接。
+        """
+        if not client_name:
+            return False
+        try:
+            clients = cls._load()
+        except IntegrationConfigError:
+            return False
+        for client in clients:
+            if client["name"] != client_name:
+                continue
+            if permission not in client["permissions"]:
+                return False
+            user = User.query.filter_by(username=client["username"]).first()
+            return user is not None and user.status == 1
+        return False
 
 
 def _extract_bearer() -> str:

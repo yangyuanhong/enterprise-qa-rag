@@ -29,6 +29,9 @@
 | `test_t08_security.py` | T08 专用密码哈希/旧 MD5 透明迁移、生产默认密钥与默认密码防护、维护模式拦截、安全错误响应 |
 | `test_t09_integration.py` | T09/T11 集成凭据、范围强制、检索 parity、chunk 有效版本、导入幂等/同内容去重复用、收件目录边界、受控上传和可选问答 |
 | `test_t22_wechat_memory.py` | T22 微信显式偏好：名字/语言/格式 CRUD、跨会话、发送者/群/账号/安装隔离、`memory` 权限拒绝、无聊天/附件内容、T22 迁移与 `init.sql` 契约 |
+| `test_t27_image_generation.py` | T27 AICodeWith 私有生图：专用 `image` 权限、固定 `gpt-image-2/1:1/1K/n=1/medium`、稳定键幂等/单次付费创建、同聊天 `chat_scope` 绑定、`图生图` 只引用同凭据/账号/私聊的 completed 任务官方 URL 并作为 `image_urls`、跨聊天/账号/凭据/缺失/非法/未完成引用拒绝且不建付费任务、客户端 `image_urls` 拒绝、官方 `.com`→`.ai` 结果 URL 重写、HTTPS 精确主机允许列表、禁用重定向、有界轮询/期限、重启续查、超时 `uncertain`、后端密钥 fail closed、提示词/非法 URL 不回传 |
+| `test_t28_image_delivery.py` | T28/T29 完成私聊生图：原生 `/SendImgMsg {wxidorgid,path}` + 账号头/native token、官方下载边界与 `outgoing-images/eqa-*.png`、type-3/MD5/serverId 图片回执、确定性失败回退官方链接、提交后不确定结果只核对 type-3 且绝不改发链接、`preparing` 安全重试/`sending` 重启只核回执、`readerAccountId` 与 Hook basename live-shaped 绑定、账号切换/目录不一致拒绝、白名单/工作模式/`image` 权限复核、群聊/撤销/映射跳过、链接 `pending→checking→sending` at-most-once、手动 `生图结果` 保留、worker 先图后链接 |
+| `test_doubao_tts.py` | 豆包 TTS 3.0 OpenAI 兼容 `/v1/audio/speech`：专用 token/回环 peer/请求响应上限、SSE base64 解析、MP3/WAV 转换和错误脱敏（全部 mock，不访问上游或 ffmpeg） |
 | `test_t13_security_hardening.py` | T13 登录限流、JWT 主动失效（token_version）、模型配置密钥/URL 校验/Key 保留/解密失败 |
 | `test_t14_online_guard.py` | T14 知识库线上外发限制：开关/范围/守卫前置（SQLite + mock） |
 | `test_t15_ops.py` | T15 waitress 单进程执行器生命周期、分页上限与 LIKE 转义、日志轮转 |
@@ -98,6 +101,12 @@
 .\.venv\Scripts\python.exe -m unittest tests.test_t17_retrieval -v
 # T19 同一知识库字节级 SHA-256 去重（SQLite + 临时上传目录）
 .\.venv\Scripts\python.exe -m unittest tests.test_t19_dedup -v
+# T27 AICodeWith 生图任务/权限/幂等/URL 允许列表/有界轮询（SQLite + mock 上游）
+.\.venv\Scripts\python.exe -m unittest tests.test_t27_image_generation -v
+# T28 完成私聊生图的自动链接投递（临时 WeChatAgent 工作区 + 假 token/HTTP）
+.\.venv\Scripts\python.exe -m unittest tests.test_t28_image_delivery -v
+# 豆包 TTS 3.0 OpenAI 兼容语音接口（全 mock，不访问上游/ffmpeg）
+.\.venv\Scripts\python.exe -m unittest tests.test_doubao_tts -v
 # 全部离线回归
 .\.venv\Scripts\python.exe -m unittest discover -s tests -p "test_t*.py" -v
 ```

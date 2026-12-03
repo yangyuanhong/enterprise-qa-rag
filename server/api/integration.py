@@ -10,7 +10,9 @@ from flask import Blueprint, g, request
 
 from config import Config
 from services.document_intent import classify as classify_local_document_intent
+from services.image_generation import ImageGenerationService
 from services.integration_auth import integration_required
+from services.kb_intent import classify as classify_kb_intent
 from services.integration_service import IntegrationError, IntegrationService
 from services.local_summary import summarize as summarize_local
 from services.wechat_preference_service import WechatPreferenceService
@@ -290,6 +292,40 @@ def memory_forget():
         g.integration_principal, body.get("identity"), body.get("key")))
 
 
+@integration_bp.post("/image/generate")
+@integration_required("image")
+def image_generate():
+    """提交一条私有生图任务；立即返回 queued，不等待图片生成完成。
+
+    只接受当前提示词、稳定消息幂等键和聊天范围哈希；模型、尺寸、分辨率、画质和
+    上游地址都由服务端固定，请求体不能覆盖。密钥只从后端环境变量读取。
+    """
+    body = _json_object()
+    extra = set(body) - {
+        "prompt", "idempotency_key", "message_id", "chat_scope",
+        "recipient_key", "account_id", "reference_task_id",
+    }
+    if extra:
+        raise IntegrationError(
+            "只接受 prompt、idempotency_key、chat_scope、可选的 "
+            "recipient_key/account_id/reference_task_id 和 message_id",
+            "invalid_request")
+    key = body.get("idempotency_key") or body.get("message_id")
+    return success(ImageGenerationService.create(
+        g.integration_principal, body.get("prompt"), key,
+        body.get("chat_scope"), body.get("recipient_key"),
+        body.get("account_id"), body.get("reference_task_id"),
+    ), "已加入生图队列")
+
+
+@integration_bp.get("/image/tasks/<int:task_id>")
+@integration_required("image")
+def image_task_status(task_id: int):
+    """查询生图任务；queued/processing 时最多推进一次有界上游轮询。"""
+    return success(ImageGenerationService.status(
+        g.integration_principal, task_id, request.args.get("chat_scope")))
+
+
 @integration_bp.post("/document-intent")
 @integration_required("ask")
 def document_intent():
@@ -309,6 +345,27 @@ def document_intent():
     if not isinstance(has_recent_upload, bool):
         raise IntegrationError("has_recent_upload 必须是布尔值", "invalid_request")
     return success(classify_local_document_intent(text, has_recent_upload))
+
+
+@integration_bp.post("/kb-intent")
+@integration_required("kb:intent")
+def kb_intent():
+    """在本地/可选 Flash 模型边界上判断当前消息的 chat/KB/preference 意图。
+
+    只接收当前用户文本；不接收文档、附件、知识库编号、历史、发送者或窗口数据。
+    返回 ``{status, source, intent:{kind:"chat"|"kb"|"preference"}}``；非 ok 时
+    调用方必须使用自己的确定性规则回退。``preference`` 仅表示可能需要本地确认，
+    不携带任何可写入值。该接口不读取数据库或任何原文片段。
+    """
+    body = _json_object()
+    if set(body) != {"text"}:
+        raise IntegrationError("只接受 text", "invalid_request")
+    text = body.get("text")
+    if not isinstance(text, str) or not text.strip():
+        raise IntegrationError("text 必须是非空字符串", "invalid_request")
+    if len(text) > 500:
+        raise IntegrationError("text 不能超过 500 字", "invalid_request")
+    return success(classify_kb_intent(text))
 
 
 @integration_bp.post("/summarize")

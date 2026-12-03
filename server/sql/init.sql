@@ -14,6 +14,7 @@ USE db_enterprise_qa;
 
 -- 按依赖关系倒序删除，方便重复执行
 DROP TABLE IF EXISTS t_wechat_preference;
+DROP TABLE IF EXISTS t_integration_image_task;
 DROP TABLE IF EXISTS t_chat_message;
 DROP TABLE IF EXISTS t_chat_session;
 DROP TABLE IF EXISTS t_integration_import;
@@ -176,6 +177,52 @@ CREATE TABLE t_integration_import (
     KEY idx_integration_file_hash (file_hash),
     KEY idx_integration_doc_id (doc_id)
 ) ENGINE = InnoDB COMMENT = '集成导入幂等记录';
+
+-- -------------------------------------------------------------
+-- AICodeWith 私有生图任务（T27）
+-- 只保存任务状态、上游编号、已验证结果 URL 和脱敏错误码；
+-- 不保存提示词、聊天原文、微信身份或图片字节
+-- -------------------------------------------------------------
+CREATE TABLE t_integration_image_task (
+    id                INT           NOT NULL AUTO_INCREMENT COMMENT '内部任务ID',
+    client_name       VARCHAR(64)   NOT NULL COMMENT '集成凭据名称（安装隔离）',
+    idempotency_key   VARCHAR(128)  NOT NULL COMMENT '稳定消息幂等键；不含聊天原文',
+    chat_scope        CHAR(64)      NOT NULL DEFAULT '' COMMENT '授权私聊 key 的 SHA-256；同聊天绑定',
+    recipient_key     VARCHAR(160)  NOT NULL DEFAULT '' COMMENT '原始授权私聊 key；只用于同聊天自动投递',
+    account_id        VARCHAR(64)   NOT NULL DEFAULT '' COMMENT 'readerAccountId：完整 reader 账号目录路径的 SHA-256',
+    status            VARCHAR(20)   NOT NULL DEFAULT 'submitting'
+        COMMENT 'submitting/queued/processing/completed/failed/uncertain',
+    upstream_task_id  VARCHAR(128)  NOT NULL DEFAULT '' COMMENT '上游任务编号',
+    result_url        VARCHAR(2048) NOT NULL DEFAULT '' COMMENT '已校验的官方 HTTPS 结果 URL',
+    error_code        VARCHAR(64)   NOT NULL DEFAULT '' COMMENT '稳定脱敏错误码',
+    delivery_state    VARCHAR(20)   NOT NULL DEFAULT 'pending'
+        COMMENT 'pending/checking/sending/accepted/unconfirmed/rejected/skipped',
+    delivery_id       VARCHAR(80)   NOT NULL DEFAULT '' COMMENT '持久投递操作ID',
+    delivery_error    VARCHAR(64)   NOT NULL DEFAULT '' COMMENT '稳定脱敏投递结果码',
+    delivery_attempted_at DATETIME NULL COMMENT '提交原生发送前的时间',
+    delivery_finished_at  DATETIME NULL COMMENT '投递终态时间',
+    image_state       VARCHAR(20)   NOT NULL DEFAULT 'pending'
+        COMMENT 'pending/preparing/sending/confirmed/unconfirmed/failed/disabled/skipped',
+    image_error       VARCHAR(64)   NOT NULL DEFAULT '' COMMENT '稳定脱敏图片投递结果码',
+    image_path        VARCHAR(500)  NOT NULL DEFAULT '' COMMENT 'outgoing-images 下的绝对 PNG 路径',
+    image_md5         VARCHAR(32)   NOT NULL DEFAULT '' COMMENT '本地 PNG MD5，用于 type-3 回执识别',
+    image_size        INT           NOT NULL DEFAULT 0 COMMENT '本地 PNG 字节数',
+    image_attempted_at DATETIME     NULL COMMENT 'SendImgMsg 提交前时间',
+    image_finished_at DATETIME      NULL COMMENT '图片投递终态时间',
+    poll_count        INT           NOT NULL DEFAULT 0 COMMENT '已有界轮询次数',
+    last_poll_at      DATETIME      NULL COMMENT '最近上游轮询时间',
+    next_poll_at      DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '后台下一次轮询时间',
+    deadline_at       DATETIME      NOT NULL COMMENT '任务总期限',
+    created_at        DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    updated_at        DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    finished_at       DATETIME      NULL COMMENT '终态时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_integration_image_idem (client_name, idempotency_key),
+    KEY idx_integration_image_status_next (status, next_poll_at),
+    KEY idx_integration_image_delivery (delivery_state),
+    KEY idx_integration_image_state (image_state)
+) ENGINE = InnoDB COMMENT = 'AICodeWith 私有生图任务（不含提示词/结果字节）';
 
 -- -------------------------------------------------------------
 -- 微信持久偏好表（T22）：只保存名字/回复语言/回复格式三类有界值

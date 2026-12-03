@@ -1,0 +1,9 @@
+# This bundle is deliberately disabled until an operator supplies the target
+# knowledge base and the exact private-chat allowlist.  The repository installer
+# writes a profile-level row with the same id and the real config; that later
+# layer replaces this row's entire config value.
+- insert:
+    - id: wechat-kb-local-bridge
+      name: dsh-wechat-kb-local-bridge
+      config:
+        enabled: false

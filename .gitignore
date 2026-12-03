@@ -15,3 +15,5 @@ Thumbs.db
 /runtime/hermes-temp/
 /installers/windows-x64/*
 !/installers/windows-x64/README.md
+/dsh/
+/tts/
