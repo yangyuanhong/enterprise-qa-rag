@@ -289,6 +289,7 @@ class ImageAutoDeliveryTests(unittest.TestCase):
         Config.INTEGRATION_ENABLED = True
         Config.INTEGRATION_CREDENTIALS_FILE = str(self.credentials)
         Config.WECHATAGENT_ROOT = str(self.root)
+        Config.WECHATAGENT_DSH_PATCH = ""
         Config.IMAGE_AUTO_DELIVERY_ENABLED = True
         Config.IMAGE_AUTO_IMAGE_ENABLED = True
         Config.IMAGE_DELIVERY_TIMEOUT_SECONDS = 2.0
